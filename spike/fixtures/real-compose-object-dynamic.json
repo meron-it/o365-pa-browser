@@ -1,0 +1,1609 @@
+{
+ "definition": {
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+   "$connections": {
+    "defaultValue": {},
+    "type": "Object"
+   },
+   "$authentication": {
+    "defaultValue": {},
+    "type": "SecureObject"
+   }
+  },
+  "triggers": {
+   "When_a_SharePoint_setup_operation_is_created": {
+    "type": "OpenApiConnectionWebhook",
+    "inputs": {
+     "host": {
+      "connectionName": "shared_commondataserviceforapps",
+      "operationId": "SubscribeWebhookTrigger",
+      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+     },
+     "parameters": {
+      "subscriptionRequest/message": 1,
+      "subscriptionRequest/entityname": "msdyn_sharepointsetupoperation",
+      "subscriptionRequest/scope": 4,
+      "subscriptionRequest/filterexpression": "statecode eq 0 and statuscode eq 1"
+     },
+     "authentication": "@parameters('$authentication')"
+    }
+   }
+  },
+  "actions": {
+   "Initialize_result": {
+    "runAfter": {},
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "SetupStatus",
+       "type": "Integer",
+       "value": 2
+      }
+     ]
+    }
+   },
+   "Initialize_resolved_destination": {
+    "runAfter": {
+     "Initialize_result": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "ResolvedDestination",
+       "type": "Object",
+       "value": {
+        "libraryId": "",
+        "folderId": "",
+        "folderServerRelativePath": ""
+       }
+      }
+     ]
+    }
+   },
+   "Initialize_error": {
+    "runAfter": {
+     "Initialize_resolved_destination": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "LastError",
+       "type": "Object",
+       "value": {
+        "code": "SetupOutcomeUnknown",
+        "message": "Setup did not reach a verified outcome. Inspect this flow run before retrying."
+       }
+      }
+     ]
+    }
+   },
+   "Initialize_probe_name": {
+    "runAfter": {
+     "Initialize_error": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "ProbeName",
+       "type": "String",
+       "value": "@concat('KMA-setup-', guid(), '.txt')"
+      }
+     ]
+    }
+   },
+   "Initialize_probe_attempted": {
+    "runAfter": {
+     "Initialize_probe_name": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "ProbeAttempted",
+       "type": "Boolean",
+       "value": false
+      }
+     ]
+    }
+   },
+   "Initialize_probe_id": {
+    "runAfter": {
+     "Initialize_probe_attempted": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "ProbeId",
+       "type": "String",
+       "value": ""
+      }
+     ]
+    }
+   },
+   "Claim_operation": {
+    "runAfter": {
+     "Initialize_probe_id": [
+      "Succeeded"
+     ]
+    },
+    "type": "OpenApiConnection",
+    "inputs": {
+     "host": {
+      "connectionName": "shared_commondataserviceforapps",
+      "operationId": "PerformUnboundAction",
+      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+     },
+     "parameters": {
+      "actionName": "msdyn_ClaimSharePointPublishingSetup",
+      "item/OperationId": "@triggerBody()?['msdyn_sharepointsetupoperationid']",
+      "item/FlowRunId": "@workflow()?['run']?['name']"
+     },
+     "authentication": "@parameters('$authentication')",
+     "retryPolicy": {
+      "type": "fixed",
+      "count": 2,
+      "interval": "PT5S"
+     }
+    }
+   },
+   "If_operation_claimed": {
+    "actions": {
+     "Provision_and_verify": {
+      "actions": {
+       "Setup": {
+        "actions": {
+         "Input_error": {
+          "runAfter": {},
+          "type": "SetVariable",
+          "inputs": {
+           "name": "LastError",
+           "value": {
+            "code": "InvalidInput",
+            "message": "Enter an HTTPS SharePoint Online site URL without a query, fragment, or credentials, an existing library name, and a nonempty library-relative folder path. Use decoded names and no empty, dot, parent, or invalid path segments."
+           }
+          }
+         },
+         "Destination": {
+          "runAfter": {
+           "Input_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": {
+           "siteUrl": "@body('Claim_operation')?['SiteUrl']",
+           "libraryName": "@body('Claim_operation')?['LibraryName']",
+           "folderName": "@body('Claim_operation')?['FolderName']"
+          }
+         },
+         "Invalid_folder_segments": {
+          "runAfter": {
+           "Destination": [
+            "Succeeded"
+           ]
+          },
+          "type": "Query",
+          "inputs": {
+           "from": "@split(outputs('Destination')?['folderName'], '/')",
+           "where": "@or(empty(item()), not(equals(item(), trim(item()))), equals(item(), '.'), equals(item(), '..'), endsWith(item(), '.'), contains(item(), decodeUriComponent('%5C')), contains(item(), ':'), contains(item(), '*'), contains(item(), '?'), contains(item(), decodeUriComponent('%22')), contains(item(), '<'), contains(item(), '>'), contains(item(), '|'), contains(toLower(item()), '%2f'), contains(toLower(item()), '%5c'), contains(toLower(item()), '%2e'))"
+          }
+         },
+         "Assert_inputs": {
+          "runAfter": {
+           "Invalid_folder_segments": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(equals(toLower(uriScheme(outputs('Destination')?['siteUrl'])), 'https'), or(endsWith(toLower(uriHost(outputs('Destination')?['siteUrl'])), '.sharepoint.com'), endsWith(toLower(uriHost(outputs('Destination')?['siteUrl'])), '.sharepoint.us'), endsWith(toLower(uriHost(outputs('Destination')?['siteUrl'])), '.sharepoint-mil.us'), endsWith(toLower(uriHost(outputs('Destination')?['siteUrl'])), '.sharepoint.cn'), endsWith(toLower(uriHost(outputs('Destination')?['siteUrl'])), '.sharepoint.de')), not(contains(outputs('Destination')?['siteUrl'], '?')), not(contains(outputs('Destination')?['siteUrl'], '#')), not(contains(outputs('Destination')?['siteUrl'], '@')), not(empty(outputs('Destination')?['libraryName'])), lessOrEquals(length(outputs('Destination')?['libraryName']), 255), not(empty(outputs('Destination')?['folderName'])), lessOrEquals(length(outputs('Destination')?['folderName']), 400), empty(body('Invalid_folder_segments')))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          }
+         },
+         "Library_error": {
+          "runAfter": {
+           "Assert_inputs": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "LastError",
+           "value": {
+            "code": "LibraryUnavailable",
+            "message": "The bound SharePoint connection must be able to read the selected site and existing, visible document library. Check the URL, library name, connection binding, and access permissions."
+           }
+          }
+         },
+         "Get_library": {
+          "runAfter": {
+           "Library_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat('_api/web/lists/GetByTitle(', decodeUriComponent('%27'), uriComponent(replace(outputs('Destination')?['libraryName'], decodeUriComponent('%27'), decodeUriComponent('%27%27'))), decodeUriComponent('%27'), ')?$select=Id,BaseTemplate,Hidden,EnableVersioning,EnableMinorVersions,ForceCheckout,EnableModeration,DraftVersionVisibility,RootFolder/ServerRelativeUrl&$expand=RootFolder')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          }
+         },
+         "Assert_library": {
+          "runAfter": {
+           "Get_library": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(not(empty(body('Get_library')?['Id'])), equals(body('Get_library')?['BaseTemplate'], 101), equals(body('Get_library')?['Hidden'], false), not(empty(body('Get_library')?['RootFolder']?['ServerRelativeUrl'])), contains(createArray(0, 1, 2), body('Get_library')?['DraftVersionVisibility']))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          }
+         },
+         "Remember_library": {
+          "runAfter": {
+           "Assert_library": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ResolvedDestination",
+           "value": {
+            "libraryId": "@body('Get_library')?['Id']",
+            "folderId": "",
+            "folderServerRelativePath": ""
+           }
+          }
+         },
+         "Library_endpoint": {
+          "runAfter": {
+           "Remember_library": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat('_api/web/lists(guid', decodeUriComponent('%27'), body('Get_library')?['Id'], decodeUriComponent('%27'), ')')"
+         },
+         "Versioning_error": {
+          "runAfter": {
+           "Library_endpoint": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "LastError",
+           "value": {
+            "code": "DraftVersioningUnavailable",
+            "message": "Allow the bound connection to manage library settings. Setup requires major/minor versions and draft visibility restricted to authors or approvers; it never disables checkout or approval, or changes version-retention limits."
+           }
+          }
+         },
+         "If_versioning_changes_needed": {
+          "actions": {
+           "Enable_draft_versioning": {
+            "runAfter": {},
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Destination')?['siteUrl']",
+              "parameters/method": "POST",
+              "parameters/uri": "@outputs('Library_endpoint')",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata",
+               "Content-Type": "application/json;odata=nometadata",
+               "X-HTTP-Method": "MERGE",
+               "IF-MATCH": "*"
+              },
+              "parameters/body": "@string(setProperty(setProperty(setProperty(json('{}'), 'EnableVersioning', true), 'EnableMinorVersions', true), 'DraftVersionVisibility', if(equals(body('Get_library')?['DraftVersionVisibility'], 0), 1, body('Get_library')?['DraftVersionVisibility'])))"
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "none"
+             }
+            }
+           }
+          },
+          "runAfter": {
+           "Versioning_error": [
+            "Succeeded"
+           ]
+          },
+          "else": {
+           "actions": {}
+          },
+          "expression": "@or(not(equals(body('Get_library')?['EnableVersioning'], true)), not(equals(body('Get_library')?['EnableMinorVersions'], true)), equals(body('Get_library')?['DraftVersionVisibility'], 0))",
+          "type": "If",
+          "description": "Tighten reader-visible drafts to authors, but preserve an existing author/approver restriction and all other governance settings."
+         },
+         "For_each_required_column": {
+          "foreach": [
+           {
+            "name": "KMACreated",
+            "type": "Boolean",
+            "schemaXml": "<Field Type=\"Boolean\" Name=\"KMACreated\" StaticName=\"KMACreated\" DisplayName=\"KMACreated\" Required=\"FALSE\"><Default>0</Default></Field>"
+           },
+           {
+            "name": "KMADocumentId",
+            "type": "Text",
+            "schemaXml": "<Field Type=\"Text\" Name=\"KMADocumentId\" StaticName=\"KMADocumentId\" DisplayName=\"KMADocumentId\" MaxLength=\"255\" Indexed=\"TRUE\" Required=\"FALSE\" EnforceUniqueValues=\"FALSE\" />"
+           },
+           {
+            "name": "KMAIntent",
+            "type": "Note",
+            "schemaXml": "<Field Type=\"Note\" Name=\"KMAIntent\" StaticName=\"KMAIntent\" DisplayName=\"KMAIntent\" RichText=\"FALSE\" AppendOnly=\"FALSE\" UnlimitedLengthInDocumentLibrary=\"TRUE\" Required=\"FALSE\" NumLines=\"6\" />"
+           }
+          ],
+          "actions": {
+           "Column_error": {
+            "runAfter": {
+             "Assert_column_readback": [
+              "Failed",
+              "TimedOut",
+              "Skipped"
+             ]
+            },
+            "type": "SetVariable",
+            "inputs": {
+             "name": "LastError",
+             "value": {
+              "code": "ColumnConfigurationFailed",
+              "message": "@concat('Cannot prepare ', items('For_each_required_column')?['name'], '. Allow schema management and indexing. Existing columns must be writable and optional: KMACreated Boolean default No, KMADocumentId nonunique 255-character Text, and KMAIntent plain non-appending multiline text with unlimited document-library length. Incompatible columns are not replaced.')"
+             }
+            }
+           },
+           "Find_column": {
+            "runAfter": {},
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Destination')?['siteUrl']",
+              "parameters/method": "GET",
+              "parameters/uri": "@concat(outputs('Library_endpoint'), '/fields?$select=InternalName&$filter=InternalName%20eq%20', decodeUriComponent('%27'), items('For_each_required_column')?['name'], decodeUriComponent('%27'), '&$top=2')",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata"
+              }
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "fixed",
+              "count": 2,
+              "interval": "PT5S"
+             }
+            }
+           },
+           "If_column_missing": {
+            "actions": {
+             "Create_column": {
+              "runAfter": {},
+              "type": "OpenApiConnection",
+              "inputs": {
+               "host": {
+                "connectionName": "shared_sharepointonline",
+                "operationId": "HttpRequest",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+               },
+               "parameters": {
+                "dataset": "@outputs('Destination')?['siteUrl']",
+                "parameters/method": "POST",
+                "parameters/uri": "@concat(outputs('Library_endpoint'), '/fields/CreateFieldAsXml')",
+                "parameters/headers": {
+                 "Accept": "application/json;odata=nometadata",
+                 "Content-Type": "application/json;odata=nometadata"
+                },
+                "parameters/body": "@string(setProperty(json('{}'), 'parameters', setProperty(setProperty(json('{}'), 'SchemaXml', items('For_each_required_column')?['schemaXml']), 'Options', 8)))"
+               },
+               "authentication": "@parameters('$authentication')",
+               "retryPolicy": {
+                "type": "none"
+               }
+              }
+             }
+            },
+            "runAfter": {
+             "Find_column": [
+              "Succeeded"
+             ]
+            },
+            "else": {
+             "actions": {}
+            },
+            "expression": "@empty(body('Find_column')?['value'])",
+            "type": "If"
+           },
+           "Read_column": {
+            "runAfter": {
+             "If_column_missing": [
+              "Succeeded"
+             ]
+            },
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Destination')?['siteUrl']",
+              "parameters/method": "GET",
+              "parameters/uri": "@concat(outputs('Library_endpoint'), '/fields/GetByInternalNameOrTitle(', decodeUriComponent('%27'), items('For_each_required_column')?['name'], decodeUriComponent('%27'), ')')",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata"
+              }
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "fixed",
+              "count": 2,
+              "interval": "PT5S"
+             }
+            }
+           },
+           "Assert_column_compatible": {
+            "runAfter": {
+             "Read_column": [
+              "Succeeded"
+             ]
+            },
+            "type": "ParseJson",
+            "inputs": {
+             "content": {
+              "valid": "@and(equals(body('Read_column')?['InternalName'], items('For_each_required_column')?['name']), equals(body('Read_column')?['TypeAsString'], items('For_each_required_column')?['type']), equals(body('Read_column')?['ReadOnlyField'], false), equals(body('Read_column')?['Required'], false), if(equals(items('For_each_required_column')?['type'], 'Boolean'), contains(createArray('0', 'false'), toLower(string(body('Read_column')?['DefaultValue']))), if(equals(items('For_each_required_column')?['type'], 'Text'), and(equals(body('Read_column')?['MaxLength'], 255), equals(body('Read_column')?['EnforceUniqueValues'], false)), and(equals(body('Read_column')?['RichText'], false), equals(body('Read_column')?['AppendOnly'], false), equals(body('Read_column')?['UnlimitedLengthInDocumentLibrary'], true)))))"
+             },
+             "schema": {
+              "type": "object",
+              "properties": {
+               "valid": {
+                "type": "boolean",
+                "enum": [
+                 true
+                ]
+               }
+              },
+              "required": [
+               "valid"
+              ]
+             }
+            }
+           },
+           "If_document_id_index_missing": {
+            "actions": {
+             "Index_document_id": {
+              "runAfter": {},
+              "type": "OpenApiConnection",
+              "inputs": {
+               "host": {
+                "connectionName": "shared_sharepointonline",
+                "operationId": "HttpRequest",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+               },
+               "parameters": {
+                "dataset": "@outputs('Destination')?['siteUrl']",
+                "parameters/method": "POST",
+                "parameters/uri": "@concat(outputs('Library_endpoint'), '/fields/GetByInternalNameOrTitle(', decodeUriComponent('%27'), 'KMADocumentId', decodeUriComponent('%27'), ')')",
+                "parameters/headers": {
+                 "Accept": "application/json;odata=nometadata",
+                 "Content-Type": "application/json;odata=nometadata",
+                 "X-HTTP-Method": "MERGE",
+                 "IF-MATCH": "*"
+                },
+                "parameters/body": "{\"Indexed\":true}"
+               },
+               "authentication": "@parameters('$authentication')",
+               "retryPolicy": {
+                "type": "none"
+               }
+              }
+             }
+            },
+            "runAfter": {
+             "Assert_column_compatible": [
+              "Succeeded"
+             ]
+            },
+            "else": {
+             "actions": {}
+            },
+            "expression": "@and(equals(items('For_each_required_column')?['name'], 'KMADocumentId'), not(equals(body('Read_column')?['Indexed'], true)))",
+            "type": "If"
+           },
+           "Verify_column": {
+            "runAfter": {
+             "If_document_id_index_missing": [
+              "Succeeded"
+             ]
+            },
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Destination')?['siteUrl']",
+              "parameters/method": "GET",
+              "parameters/uri": "@concat(outputs('Library_endpoint'), '/fields/GetByInternalNameOrTitle(', decodeUriComponent('%27'), items('For_each_required_column')?['name'], decodeUriComponent('%27'), ')')",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata"
+              }
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "fixed",
+              "count": 2,
+              "interval": "PT5S"
+             }
+            }
+           },
+           "Assert_column_readback": {
+            "runAfter": {
+             "Verify_column": [
+              "Succeeded"
+             ]
+            },
+            "type": "ParseJson",
+            "inputs": {
+             "content": {
+              "valid": "@and(equals(body('Verify_column')?['Id'], body('Read_column')?['Id']), equals(body('Verify_column')?['InternalName'], items('For_each_required_column')?['name']), equals(body('Verify_column')?['TypeAsString'], items('For_each_required_column')?['type']), equals(body('Verify_column')?['ReadOnlyField'], false), equals(body('Verify_column')?['Required'], false), equals(body('Verify_column')?['DefaultValue'], body('Read_column')?['DefaultValue']), equals(body('Verify_column')?['MaxLength'], body('Read_column')?['MaxLength']), equals(body('Verify_column')?['EnforceUniqueValues'], body('Read_column')?['EnforceUniqueValues']), equals(body('Verify_column')?['RichText'], body('Read_column')?['RichText']), equals(body('Verify_column')?['AppendOnly'], body('Read_column')?['AppendOnly']), equals(body('Verify_column')?['UnlimitedLengthInDocumentLibrary'], body('Read_column')?['UnlimitedLengthInDocumentLibrary']), if(equals(items('For_each_required_column')?['name'], 'KMADocumentId'), equals(body('Verify_column')?['Indexed'], true), true))"
+             },
+             "schema": {
+              "type": "object",
+              "properties": {
+               "valid": {
+                "type": "boolean",
+                "enum": [
+                 true
+                ]
+               }
+              },
+              "required": [
+               "valid"
+              ]
+             }
+            }
+           },
+           "Assert_column_prepared": {
+            "runAfter": {
+             "Column_error": [
+              "Succeeded",
+              "Skipped"
+             ]
+            },
+            "type": "ParseJson",
+            "inputs": {
+             "content": {
+              "valid": "@equals(actions('Assert_column_readback')?['status'], 'Succeeded')"
+             },
+             "schema": {
+              "type": "object",
+              "properties": {
+               "valid": {
+                "type": "boolean",
+                "enum": [
+                 true
+                ]
+               }
+              },
+              "required": [
+               "valid"
+              ]
+             }
+            },
+            "description": "Keep failed column iterations failed after recording their error; successful iterations do not overwrite it."
+           }
+          },
+          "runAfter": {
+           "If_versioning_changes_needed": [
+            "Succeeded"
+           ]
+          },
+          "type": "Foreach",
+          "runtimeConfiguration": {
+           "concurrency": {
+            "repetitions": 1
+           }
+          }
+         },
+         "Folder_error": {
+          "runAfter": {
+           "For_each_required_column": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "LastError",
+           "value": {
+            "code": "FolderUnavailable",
+            "message": "Allow the bound connection to read or create the selected folder inside the existing library. Check folder names, path length, folder-level permissions, and any library policies."
+           }
+          }
+         },
+         "Folder_path": {
+          "runAfter": {
+           "Folder_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat(body('Get_library')?['RootFolder']?['ServerRelativeUrl'], '/', outputs('Destination')?['folderName'])"
+         },
+         "Folder_endpoint": {
+          "runAfter": {
+           "Folder_path": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat('_api/web/GetFolderByServerRelativePath(decodedUrl=', decodeUriComponent('%27'), uriComponent(replace(outputs('Folder_path'), decodeUriComponent('%27'), decodeUriComponent('%27%27'))), decodeUriComponent('%27'), ')')"
+         },
+         "Find_folder": {
+          "runAfter": {
+           "Folder_endpoint": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Library_endpoint'), '/items?$select=Id,FileRef&$filter=FileRef%20eq%20', decodeUriComponent('%27'), uriComponent(replace(outputs('Folder_path'), decodeUriComponent('%27'), decodeUriComponent('%27%27'))), decodeUriComponent('%27'), '%20and%20FSObjType%20eq%201&$top=2')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          }
+         },
+         "If_folder_missing": {
+          "actions": {
+           "Create_folder": {
+            "runAfter": {},
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "CreateNewFolder",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Destination')?['siteUrl']",
+              "table": "@body('Get_library')?['Id']",
+              "parameters/path": "@outputs('Destination')?['folderName']"
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "none"
+             }
+            }
+           }
+          },
+          "runAfter": {
+           "Find_folder": [
+            "Succeeded"
+           ]
+          },
+          "else": {
+           "actions": {}
+          },
+          "expression": "@equals(length(body('Find_folder')?['value']), 0)",
+          "type": "If",
+          "description": "Only a successful empty lookup permits creation. Failed lookups must not be interpreted as a missing folder."
+         },
+         "Resolve_folder": {
+          "runAfter": {
+           "If_folder_missing": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Folder_endpoint'), '?$select=UniqueId,ServerRelativeUrl')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          }
+         },
+         "Assert_folder_containment": {
+          "runAfter": {
+           "Resolve_folder": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(not(empty(body('Resolve_folder')?['UniqueId'])), equals(toLower(body('Resolve_folder')?['ServerRelativeUrl']), toLower(outputs('Folder_path'))), startsWith(toLower(body('Resolve_folder')?['ServerRelativeUrl']), toLower(concat(body('Get_library')?['RootFolder']?['ServerRelativeUrl'], '/'))))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          }
+         },
+         "Remember_folder": {
+          "runAfter": {
+           "Assert_folder_containment": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ResolvedDestination",
+           "value": {
+            "libraryId": "@body('Get_library')?['Id']",
+            "folderId": "@body('Resolve_folder')?['UniqueId']",
+            "folderServerRelativePath": "@body('Resolve_folder')?['ServerRelativeUrl']"
+           }
+          }
+         },
+         "Probe_error": {
+          "runAfter": {
+           "Remember_folder": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "LastError",
+           "value": {
+            "code": "ProbeVerificationFailed",
+            "message": "@concat('Cannot verify probe ', variables('ProbeName'), ' in the selected folder. The bound connection must create, update, read, query, and delete draft files. Check required customer columns, checkout/approval and retention policies, and folder-level permissions. Inspect this specific probe if cleanup cannot confirm its removal.')"
+           }
+          }
+         },
+         "Probe_path": {
+          "runAfter": {
+           "Probe_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat(body('Resolve_folder')?['ServerRelativeUrl'], '/', variables('ProbeName'))"
+         },
+         "Probe_endpoint": {
+          "runAfter": {
+           "Probe_path": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat('_api/web/GetFileByServerRelativePath(decodedUrl=', decodeUriComponent('%27'), uriComponent(replace(outputs('Probe_path'), decodeUriComponent('%27'), decodeUriComponent('%27%27'))), decodeUriComponent('%27'), ')')"
+         },
+         "Mark_probe_attempted": {
+          "runAfter": {
+           "Probe_endpoint": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ProbeAttempted",
+           "value": true
+          },
+          "description": "Set before upload so an ambiguous create timeout still enters path-scoped cleanup. Never retry a create or overwrite an existing file."
+         },
+         "Create_probe": {
+          "runAfter": {
+           "Mark_probe_attempted": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "parameters/method": "POST",
+            "parameters/uri": "@concat(outputs('Folder_endpoint'), '/Files/AddUsingPath(decodedUrl=', decodeUriComponent('%27'), variables('ProbeName'), decodeUriComponent('%27'), ',overwrite=false)')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata",
+             "Content-Type": "text/plain"
+            },
+            "parameters/body": "@variables('ProbeName')"
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "none"
+           }
+          }
+         },
+         "Remember_probe_id": {
+          "runAfter": {
+           "Create_probe": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ProbeId",
+           "value": "@coalesce(body('Create_probe')?['UniqueId'], '')"
+          }
+         },
+         "Get_probe_item": {
+          "runAfter": {
+           "Remember_probe_id": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Probe_endpoint'), '?$select=UniqueId,Length,ListItemAllFields/Id&$expand=ListItemAllFields')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          }
+         },
+         "Assert_probe_identity": {
+          "runAfter": {
+           "Get_probe_item": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(not(empty(variables('ProbeId'))), equals(body('Get_probe_item')?['UniqueId'], variables('ProbeId')), greater(int(coalesce(body('Get_probe_item')?['ListItemAllFields']?['Id'], 0)), 0), equals(int(coalesce(body('Get_probe_item')?['Length'], 0)), length(variables('ProbeName'))))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          }
+         },
+         "Write_probe_properties": {
+          "runAfter": {
+           "Assert_probe_identity": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "PatchFileItem",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "table": "@body('Get_library')?['Id']",
+            "id": "@body('Get_probe_item')?['ListItemAllFields']?['Id']",
+            "item": {
+             "KMACreated": false,
+             "KMADocumentId": "@variables('ProbeName')",
+             "KMAIntent": "@variables('ProbeName')"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "none"
+           }
+          }
+         },
+         "If_checkout_required": {
+          "actions": {
+           "Check_in_minor_draft": {
+            "runAfter": {},
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Destination')?['siteUrl']",
+              "parameters/method": "POST",
+              "parameters/uri": "@concat(outputs('Probe_endpoint'), '/CheckIn(comment=', decodeUriComponent('%27'), 'KMA%20setup%20verification', decodeUriComponent('%27'), ',checkintype=0)')",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata"
+              }
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "none"
+             }
+            },
+            "description": "Check in only the run-owned probe as a minor version; never publish or approve it."
+           }
+          },
+          "runAfter": {
+           "Write_probe_properties": [
+            "Succeeded"
+           ]
+          },
+          "else": {
+           "actions": {}
+          },
+          "expression": "@equals(body('Get_library')?['ForceCheckout'], true)",
+          "type": "If"
+         },
+         "Read_probe_content": {
+          "runAfter": {
+           "If_checkout_required": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileContentByPath",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "path": "@substring(outputs('Probe_path'), length(if(equals(uriPath(outputs('Destination')?['siteUrl']), '/'), '', decodeUriComponent(uriPath(outputs('Destination')?['siteUrl'])))))",
+            "inferContentType": true
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          }
+         },
+         "Query_probe_properties": {
+          "runAfter": {
+           "Read_probe_content": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetFileItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "table": "@body('Get_library')?['Id']",
+            "$filter": "@concat('KMADocumentId eq ', decodeUriComponent('%27'), variables('ProbeName'), decodeUriComponent('%27'))",
+            "$top": 2
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          }
+         },
+         "Assert_probe_readback": {
+          "runAfter": {
+           "Query_probe_properties": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(not(empty(body('Read_probe_content'))), equals(length(body('Query_probe_properties')?['value']), 1), equals(first(body('Query_probe_properties')?['value'])?['ID'], body('Get_probe_item')?['ListItemAllFields']?['Id']), equals(first(body('Query_probe_properties')?['value'])?['KMACreated'], false), equals(first(body('Query_probe_properties')?['value'])?['KMADocumentId'], variables('ProbeName')), equals(first(body('Query_probe_properties')?['value'])?['KMAIntent'], variables('ProbeName')), startsWith(first(body('Query_probe_properties')?['value'])?['{VersionNumber}'], '0.'))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          }
+         },
+         "Readback_error": {
+          "runAfter": {
+           "Assert_probe_readback": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "LastError",
+           "value": {
+            "code": "SettingsReadbackFailed",
+            "message": "Library settings or the resolved destination changed during setup, or draft settings did not take effect. Keep major/minor versions enabled and draft visibility restricted, retain existing checkout/approval policies, and retry."
+           }
+          }
+         },
+         "Read_back_library": {
+          "runAfter": {
+           "Readback_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Library_endpoint'), '?$select=Id,EnableVersioning,EnableMinorVersions,DraftVersionVisibility,ForceCheckout,EnableModeration')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          }
+         },
+         "Read_back_folder": {
+          "runAfter": {
+           "Read_back_library": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Destination')?['siteUrl']",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Folder_endpoint'), '?$select=UniqueId,ServerRelativeUrl')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          }
+         },
+         "Assert_final_readback": {
+          "runAfter": {
+           "Read_back_folder": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(equals(body('Read_back_library')?['Id'], variables('ResolvedDestination')?['libraryId']), equals(body('Read_back_library')?['EnableVersioning'], true), equals(body('Read_back_library')?['EnableMinorVersions'], true), equals(body('Read_back_library')?['DraftVersionVisibility'], if(equals(body('Get_library')?['DraftVersionVisibility'], 0), 1, body('Get_library')?['DraftVersionVisibility'])), equals(body('Read_back_library')?['ForceCheckout'], body('Get_library')?['ForceCheckout']), equals(body('Read_back_library')?['EnableModeration'], body('Get_library')?['EnableModeration']), equals(body('Read_back_folder')?['UniqueId'], variables('ResolvedDestination')?['folderId']), equals(body('Read_back_folder')?['ServerRelativeUrl'], variables('ResolvedDestination')?['folderServerRelativePath']))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          }
+         }
+        },
+        "runAfter": {},
+        "type": "Scope",
+        "description": "Changes are nontransactional. Stage failures retain an actionable error; retries reuse compatible existing resources."
+       },
+       "Cleanup_probe": {
+        "actions": {
+         "If_probe_attempted": {
+          "actions": {
+           "Find_probe_for_cleanup": {
+            "runAfter": {},
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Destination')?['siteUrl']",
+              "parameters/method": "GET",
+              "parameters/uri": "@concat(outputs('Library_endpoint'), '/items?$select=FileRef,FileLeafRef,File/UniqueId&$expand=File&$filter=FileRef%20eq%20', decodeUriComponent('%27'), uriComponent(replace(outputs('Probe_path'), decodeUriComponent('%27'), decodeUriComponent('%27%27'))), decodeUriComponent('%27'), '&$top=2')",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata"
+              }
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "fixed",
+              "count": 2,
+              "interval": "PT5S"
+             }
+            }
+           },
+           "If_probe_exists": {
+            "actions": {
+             "Assert_cleanup_ownership": {
+              "runAfter": {},
+              "type": "ParseJson",
+              "inputs": {
+               "content": {
+                "valid": "@and(equals(length(body('Find_probe_for_cleanup')?['value']), 1), not(empty(first(body('Find_probe_for_cleanup')?['value'])?['File']?['UniqueId'])), equals(first(body('Find_probe_for_cleanup')?['value'])?['FileLeafRef'], variables('ProbeName')), equals(first(body('Find_probe_for_cleanup')?['value'])?['FileRef'], outputs('Probe_path')), or(empty(variables('ProbeId')), equals(first(body('Find_probe_for_cleanup')?['value'])?['File']?['UniqueId'], variables('ProbeId'))))"
+               },
+               "schema": {
+                "type": "object",
+                "properties": {
+                 "valid": {
+                  "type": "boolean",
+                  "enum": [
+                   true
+                  ]
+                 }
+                },
+                "required": [
+                 "valid"
+                ]
+               }
+              }
+             },
+             "Delete_probe": {
+              "runAfter": {
+               "Assert_cleanup_ownership": [
+                "Succeeded"
+               ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+               "host": {
+                "connectionName": "shared_sharepointonline",
+                "operationId": "HttpRequest",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+               },
+               "parameters": {
+                "dataset": "@outputs('Destination')?['siteUrl']",
+                "parameters/method": "POST",
+                "parameters/uri": "@concat('_api/web/GetFileById(', decodeUriComponent('%27'), first(body('Find_probe_for_cleanup')?['value'])?['File']?['UniqueId'], decodeUriComponent('%27'), ')')",
+                "parameters/headers": {
+                 "Accept": "application/json;odata=nometadata",
+                 "X-HTTP-Method": "DELETE",
+                 "IF-MATCH": "*"
+                }
+               },
+               "authentication": "@parameters('$authentication')",
+               "retryPolicy": {
+                "type": "none"
+               }
+              },
+              "description": "Delete by the verified immutable file ID, not by a broad folder operation or an unverified path."
+             },
+             "Verify_probe_deleted": {
+              "runAfter": {
+               "Delete_probe": [
+                "Succeeded"
+               ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+               "host": {
+                "connectionName": "shared_sharepointonline",
+                "operationId": "HttpRequest",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+               },
+               "parameters": {
+                "dataset": "@outputs('Destination')?['siteUrl']",
+                "parameters/method": "GET",
+                "parameters/uri": "@concat(outputs('Library_endpoint'), '/items?$select=Id&$filter=FileRef%20eq%20', decodeUriComponent('%27'), uriComponent(replace(outputs('Probe_path'), decodeUriComponent('%27'), decodeUriComponent('%27%27'))), decodeUriComponent('%27'), '&$top=2')",
+                "parameters/headers": {
+                 "Accept": "application/json;odata=nometadata"
+                }
+               },
+               "authentication": "@parameters('$authentication')",
+               "retryPolicy": {
+                "type": "fixed",
+                "count": 2,
+                "interval": "PT5S"
+               }
+              }
+             },
+             "Assert_probe_deleted": {
+              "runAfter": {
+               "Verify_probe_deleted": [
+                "Succeeded"
+               ]
+              },
+              "type": "ParseJson",
+              "inputs": {
+               "content": {
+                "valid": "@equals(length(body('Verify_probe_deleted')?['value']), 0)"
+               },
+               "schema": {
+                "type": "object",
+                "properties": {
+                 "valid": {
+                  "type": "boolean",
+                  "enum": [
+                   true
+                  ]
+                 }
+                },
+                "required": [
+                 "valid"
+                ]
+               }
+              }
+             }
+            },
+            "runAfter": {
+             "Find_probe_for_cleanup": [
+              "Succeeded"
+             ]
+            },
+            "else": {
+             "actions": {}
+            },
+            "expression": "@greater(length(body('Find_probe_for_cleanup')?['value']), 0)",
+            "type": "If"
+           }
+          },
+          "runAfter": {},
+          "else": {
+           "actions": {}
+          },
+          "expression": "@and(variables('ProbeAttempted'), not(equals(outputs('Create_probe')?['statusCode'], 409)))",
+          "type": "If"
+         }
+        },
+        "runAfter": {
+         "Setup": [
+          "Succeeded",
+          "Failed",
+          "TimedOut",
+          "Skipped"
+         ]
+        },
+        "type": "Scope",
+        "description": "Finally cleanup runs even after setup fails or times out. A create conflict never grants ownership of an existing file."
+       },
+       "Report_cleanup_failure": {
+        "runAfter": {
+         "Cleanup_probe": [
+          "Failed",
+          "TimedOut"
+         ]
+        },
+        "type": "SetVariable",
+        "inputs": {
+         "name": "LastError",
+         "value": {
+          "code": "ProbeCleanupFailed",
+          "message": "@concat('Setup is not complete because deletion of probe ', variables('ProbeName'), ' in ', coalesce(outputs('Probe_path'), 'the selected folder'), ' could not be verified. An administrator must inspect/remove this specific probe, check delete permission and retention/record policies, then retry. No customer documents or folders are removed.')"
+         }
+        }
+       },
+       "If_setup_verified": {
+        "actions": {
+         "Mark_complete": {
+          "runAfter": {},
+          "type": "SetVariable",
+          "inputs": {
+           "name": "SetupStatus",
+           "value": 1
+          }
+         }
+        },
+        "runAfter": {
+         "If_probe_creation_uncertain": [
+          "Succeeded"
+         ]
+        },
+        "else": {
+         "actions": {}
+        },
+        "expression": "@equals(actions('Setup')?['status'], 'Succeeded')",
+        "type": "If",
+        "description": "Complete is the last operation, after setup, cleanup, and ambiguous-upload evaluation have all succeeded."
+       },
+       "If_probe_creation_uncertain": {
+        "actions": {
+         "Report_uncertain_probe": {
+          "runAfter": {},
+          "type": "SetVariable",
+          "inputs": {
+           "name": "LastError",
+           "value": {
+            "code": "ProbeCreationUncertain",
+            "message": "@concat('The upload of ', variables('ProbeName'), ' in ', outputs('Probe_path'), ' ended without a definitive response. Cleanup was attempted, but the upload might finish late. Inspect this specific probe after the run finishes, remove it if present, and retry. Setup has not been marked complete.')"
+           }
+          }
+         }
+        },
+        "runAfter": {
+         "Cleanup_probe": [
+          "Succeeded"
+         ]
+        },
+        "else": {
+         "actions": {}
+        },
+        "expression": "@and(variables('ProbeAttempted'), not(equals(actions('Create_probe')?['status'], 'Succeeded')), or(equals(outputs('Create_probe')?['statusCode'], null), greaterOrEquals(int(coalesce(outputs('Create_probe')?['statusCode'], 0)), 500)))",
+        "type": "If",
+        "description": "A transport/server failure can finish the upload after cleanup reads. Do not claim that such a run proved absence of a late probe."
+       }
+      },
+      "runAfter": {},
+      "type": "Scope"
+     },
+     "Configuration": {
+      "runAfter": {
+       "Provision_and_verify": [
+        "Succeeded",
+        "Failed",
+        "TimedOut",
+        "Skipped"
+       ]
+      },
+      "type": "Compose",
+      "inputs": {
+       "schemaVersion": 1,
+       "destination": {
+        "siteUrl": "@body('Claim_operation')?['SiteUrl']",
+        "libraryName": "@body('Claim_operation')?['LibraryName']",
+        "folderName": "@body('Claim_operation')?['FolderName']"
+       },
+       "resolvedDestination": "@if(empty(variables('ResolvedDestination')?['libraryId']), json('null'), variables('ResolvedDestination'))",
+       "lastError": "@if(equals(variables('SetupStatus'), 1), json('null'), variables('LastError'))"
+      }
+     },
+     "Complete_operation": {
+      "runAfter": {
+       "Configuration": [
+        "Succeeded"
+       ]
+      },
+      "type": "OpenApiConnection",
+      "inputs": {
+       "host": {
+        "connectionName": "shared_commondataserviceforapps",
+        "operationId": "PerformUnboundAction",
+        "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+       },
+       "parameters": {
+        "actionName": "msdyn_CompleteSharePointPublishingSetup",
+        "item/OperationId": "@triggerBody()?['msdyn_sharepointsetupoperationid']",
+        "item/FlowRunId": "@workflow()?['run']?['name']",
+        "item/SetupStatus": "@variables('SetupStatus')",
+        "item/Configuration": "@string(outputs('Configuration'))"
+       },
+       "authentication": "@parameters('$authentication')",
+       "retryPolicy": {
+        "type": "fixed",
+        "count": 2,
+        "interval": "PT5S"
+       }
+      }
+     },
+     "Assert_completion_persisted": {
+      "runAfter": {
+       "Complete_operation": [
+        "Succeeded"
+       ]
+      },
+      "type": "ParseJson",
+      "inputs": {
+       "content": {
+        "valid": "@and(equals(body('Complete_operation')?['SetupStatus'], variables('SetupStatus')), equals(body('Complete_operation')?['ErrorCode'], ''), equals(body('Complete_operation')?['Configuration'], string(outputs('Configuration'))), equals(toLower(string(body('Complete_operation')?['OperationId'])), toLower(string(triggerBody()?['msdyn_sharepointsetupoperationid']))))"
+       },
+       "schema": {
+        "type": "object",
+        "properties": {
+         "valid": {
+          "type": "boolean",
+          "enum": [
+           true
+          ]
+         }
+        },
+        "required": [
+         "valid"
+        ]
+       }
+      }
+     }
+    },
+    "runAfter": {
+     "Claim_operation": [
+      "Succeeded"
+     ]
+    },
+    "else": {
+     "actions": {}
+    },
+    "expression": {
+     "equals": [
+      "@body('Claim_operation')?['ShouldRun']",
+      true
+     ]
+    },
+    "type": "If",
+    "description": "Only the atomic, write-privileged claim API can allow SharePoint work. It independently checks server FCS and returns the stored destination."
+   }
+  },
+  "description": "Claims a dedicated Dataverse setup operation, prepares and verifies its SharePoint draft destination, and records the result without saving an automation plan."
+ },
+ "connectionReferences": {
+  "shared_commondataserviceforapps": {
+   "connectionReferenceLogicalName": "msdyn_sharedcommondataserviceforapps_56268",
+   "source": "Embedded",
+   "id": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+   "displayName": "Microsoft Dataverse",
+   "iconUri": "https://static.powerapps.com/resource/ppcr/releases/v1.0.1835/1.0.1835.5113/commondataserviceforapps/icon.png",
+   "brandColor": "",
+   "tier": "Premium",
+   "apiName": "commondataserviceforapps",
+   "isProcessSimpleApiReferenceConversionAlreadyDone": false
+  },
+  "shared_sharepointonline": {
+   "connectionReferenceLogicalName": "msdyn_microsoftsharepointcustomerserviceknowledgeharvest",
+   "source": "Embedded",
+   "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+   "displayName": "SharePoint",
+   "iconUri": "https://static.powerapps.com/resource/ppcr/2026-11-05/1.2.3961.20/sharepointonline/icon.png",
+   "brandColor": "",
+   "tier": "Standard",
+   "apiName": "sharepointonline",
+   "isProcessSimpleApiReferenceConversionAlreadyDone": false
+  }
+ }
+}

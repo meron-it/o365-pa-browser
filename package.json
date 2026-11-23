@@ -1,0 +1,21 @@
+{
+  "name": "pa-browser",
+  "private": true,
+  "description": "Local Power Automate flow browser",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c blue,magenta \"pnpm --filter @pab/server dev\" \"pnpm --filter @pab/web dev\"",
+    "build": "pnpm --filter @pab/web build",
+    "start": "pnpm build && pnpm --filter @pab/server start",
+    "typecheck": "tsc -p server --noEmit && tsc -p web --noEmit",
+    "test": "pnpm --filter @pab/server test"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "pnpm@10.18.1"
+}

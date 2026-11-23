@@ -1,0 +1,3995 @@
+{
+ "definition": {
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+   "$connections": {
+    "defaultValue": {},
+    "type": "Object"
+   },
+   "$authentication": {
+    "defaultValue": {},
+    "type": "SecureObject"
+   }
+  },
+  "triggers": {
+   "manual": {
+    "type": "Request",
+    "kind": "Button",
+    "inputs": {
+     "schema": {
+      "type": "object",
+      "properties": {
+       "operation": {
+        "type": "string",
+        "title": "Operation",
+        "enum": [
+         "Discover",
+         "Download",
+         "Create",
+         "Update"
+        ],
+        "x-ms-content-hint": "TEXT"
+       },
+       "configuration": {
+        "type": "string",
+        "title": "Verified configuration JSON",
+        "minLength": 1,
+        "x-ms-content-hint": "TEXT"
+       },
+       "selection": {
+        "type": "string",
+        "title": "Selected file identity and eTag JSON",
+        "x-ms-content-hint": "TEXT"
+       },
+       "mutation": {
+        "type": "string",
+        "title": "Draft content and metadata JSON",
+        "x-ms-content-hint": "TEXT"
+       }
+      },
+      "required": [
+       "operation",
+       "configuration"
+      ]
+     }
+    },
+    "runtimeConfiguration": {
+     "secureData": {
+      "properties": [
+       "inputs",
+       "outputs"
+      ]
+     }
+    }
+   }
+  },
+  "actions": {
+   "Initialize_error": {
+    "runAfter": {},
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "ErrorCode",
+       "type": "String",
+       "value": "InvalidInput"
+      }
+     ]
+    }
+   },
+   "Initialize_documents": {
+    "runAfter": {
+     "Initialize_error": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "Documents",
+       "type": "Array",
+       "value": []
+      }
+     ]
+    }
+   },
+   "Initialize_next_page": {
+    "runAfter": {
+     "Initialize_documents": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "NextPage",
+       "type": "String",
+       "value": ""
+      }
+     ]
+    }
+   },
+   "Initialize_visited_pages": {
+    "runAfter": {
+     "Initialize_next_page": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "VisitedPages",
+       "type": "Array",
+       "value": []
+      }
+     ]
+    }
+   },
+   "Initialize_write_file": {
+    "runAfter": {
+     "Initialize_visited_pages": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "WriteFileId",
+       "type": "String",
+       "value": ""
+      }
+     ]
+    }
+   },
+   "Initialize_write_path": {
+    "runAfter": {
+     "Initialize_write_file": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "WritePath",
+       "type": "String",
+       "value": ""
+      }
+     ]
+    }
+   },
+   "Initialize_write_replay": {
+    "runAfter": {
+     "Initialize_write_path": [
+      "Succeeded"
+     ]
+    },
+    "type": "InitializeVariable",
+    "inputs": {
+     "variables": [
+      {
+       "name": "WriteAlreadyComplete",
+       "type": "Boolean",
+       "value": false
+      }
+     ]
+    }
+   },
+   "SharePoint_operation": {
+    "actions": {
+     "Parse_request": {
+      "runAfter": {},
+      "type": "ParseJson",
+      "inputs": {
+       "content": "@triggerBody()",
+       "schema": {
+        "type": "object",
+        "properties": {
+         "operation": {
+          "type": "string",
+          "enum": [
+           "Discover",
+           "Download",
+           "Create",
+           "Update"
+          ]
+         },
+         "configuration": {
+          "type": "string",
+          "minLength": 1
+         },
+         "selection": {
+          "type": "string"
+         },
+         "mutation": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "operation",
+         "configuration"
+        ]
+       }
+      },
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     },
+     "Parse_configuration": {
+      "runAfter": {
+       "Parse_request": [
+        "Succeeded"
+       ]
+      },
+      "type": "ParseJson",
+      "inputs": {
+       "content": "@json(body('Parse_request')?['configuration'])",
+       "schema": {
+        "type": "object",
+        "properties": {
+         "schemaVersion": {
+          "type": "integer",
+          "enum": [
+           1
+          ]
+         },
+         "destination": {
+          "type": "object",
+          "properties": {
+           "siteUrl": {
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [
+           "siteUrl"
+          ]
+         },
+         "resolvedDestination": {
+          "type": "object",
+          "properties": {
+           "libraryId": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+           },
+           "folderId": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+           },
+           "folderServerRelativePath": {
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [
+           "libraryId",
+           "folderId",
+           "folderServerRelativePath"
+          ]
+         },
+         "lastError": {
+          "type": "null"
+         }
+        },
+        "required": [
+         "schemaVersion",
+         "destination",
+         "resolvedDestination",
+         "lastError"
+        ]
+       }
+      },
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     },
+     "Site": {
+      "runAfter": {
+       "Parse_configuration": [
+        "Succeeded"
+       ]
+      },
+      "type": "Compose",
+      "inputs": "@if(endsWith(body('Parse_configuration')?['destination']?['siteUrl'], '/'), substring(body('Parse_configuration')?['destination']?['siteUrl'], 0, sub(length(body('Parse_configuration')?['destination']?['siteUrl']), 1)), body('Parse_configuration')?['destination']?['siteUrl'])",
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     },
+     "Resolved": {
+      "runAfter": {
+       "Site": [
+        "Succeeded"
+       ]
+      },
+      "type": "Compose",
+      "inputs": "@body('Parse_configuration')?['resolvedDestination']",
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     },
+     "Assert_inputs": {
+      "runAfter": {
+       "Resolved": [
+        "Succeeded"
+       ]
+      },
+      "type": "ParseJson",
+      "inputs": {
+       "content": {
+        "valid": "@and(equals(toLower(uriScheme(outputs('Site'))), 'https'), equals(uriPort(outputs('Site')), 443), or(endsWith(toLower(uriHost(outputs('Site'))), '.sharepoint.com'), endsWith(toLower(uriHost(outputs('Site'))), '.sharepoint.us'), endsWith(toLower(uriHost(outputs('Site'))), '.sharepoint-mil.us'), endsWith(toLower(uriHost(outputs('Site'))), '.sharepoint.cn'), endsWith(toLower(uriHost(outputs('Site'))), '.sharepoint.de')), not(contains(outputs('Site'), '?')), not(contains(outputs('Site'), '#')), not(contains(outputs('Site'), '@')), not(endsWith(outputs('Site'), '/')), not(equals(outputs('Resolved')?['libraryId'], '00000000-0000-0000-0000-000000000000')), not(equals(outputs('Resolved')?['folderId'], '00000000-0000-0000-0000-000000000000')), startsWith(outputs('Resolved')?['folderServerRelativePath'], '/'), not(endsWith(outputs('Resolved')?['folderServerRelativePath'], '/')))"
+       },
+       "schema": {
+        "type": "object",
+        "properties": {
+         "valid": {
+          "type": "boolean",
+          "enum": [
+           true
+          ]
+         }
+        },
+        "required": [
+         "valid"
+        ]
+       }
+      },
+      "description": "The true-only schema turns a failed invariant into a failed action; other Assert actions use the same pattern.",
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     },
+     "Destination_error": {
+      "runAfter": {
+       "Assert_inputs": [
+        "Succeeded"
+       ]
+      },
+      "type": "SetVariable",
+      "inputs": {
+       "name": "ErrorCode",
+       "value": "DestinationChanged"
+      }
+     },
+     "Library_endpoint": {
+      "runAfter": {
+       "Destination_error": [
+        "Succeeded"
+       ]
+      },
+      "type": "Compose",
+      "inputs": "@concat('_api/web/lists(guid', decodeUriComponent('%27'), outputs('Resolved')?['libraryId'], decodeUriComponent('%27'), ')')",
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     },
+     "Folder_endpoint": {
+      "runAfter": {
+       "Library_endpoint": [
+        "Succeeded"
+       ]
+      },
+      "type": "Compose",
+      "inputs": "@concat('_api/web/GetFolderById(', decodeUriComponent('%27'), outputs('Resolved')?['folderId'], decodeUriComponent('%27'), ')?$select=UniqueId,ServerRelativeUrl')",
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     },
+     "Read_library": {
+      "runAfter": {
+       "Folder_endpoint": [
+        "Succeeded"
+       ]
+      },
+      "type": "OpenApiConnection",
+      "inputs": {
+       "host": {
+        "connectionName": "shared_sharepointonline",
+        "operationId": "HttpRequest",
+        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+       },
+       "parameters": {
+        "dataset": "@outputs('Site')",
+        "parameters/method": "GET",
+        "parameters/uri": "@concat(outputs('Library_endpoint'), '?$select=Id,BaseTemplate,Hidden,EnableVersioning,EnableMinorVersions,DraftVersionVisibility,ForceCheckout,RootFolder/ServerRelativeUrl&$expand=RootFolder')",
+        "parameters/headers": {
+         "Accept": "application/json;odata=nometadata"
+        }
+       },
+       "authentication": "@parameters('$authentication')",
+       "retryPolicy": {
+        "type": "fixed",
+        "count": 2,
+        "interval": "PT5S"
+       }
+      },
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs",
+         "outputs"
+        ]
+       }
+      }
+     },
+     "Read_folder": {
+      "runAfter": {
+       "Read_library": [
+        "Succeeded"
+       ]
+      },
+      "type": "OpenApiConnection",
+      "inputs": {
+       "host": {
+        "connectionName": "shared_sharepointonline",
+        "operationId": "HttpRequest",
+        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+       },
+       "parameters": {
+        "dataset": "@outputs('Site')",
+        "parameters/method": "GET",
+        "parameters/uri": "@outputs('Folder_endpoint')",
+        "parameters/headers": {
+         "Accept": "application/json;odata=nometadata"
+        }
+       },
+       "authentication": "@parameters('$authentication')",
+       "retryPolicy": {
+        "type": "fixed",
+        "count": 2,
+        "interval": "PT5S"
+       }
+      },
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs",
+         "outputs"
+        ]
+       }
+      }
+     },
+     "Assert_destination": {
+      "runAfter": {
+       "Read_folder": [
+        "Succeeded"
+       ]
+      },
+      "type": "ParseJson",
+      "inputs": {
+       "content": {
+        "valid": "@and(equals(toLower(body('Read_library')?['Id']), toLower(outputs('Resolved')?['libraryId'])), equals(body('Read_library')?['BaseTemplate'], 101), equals(body('Read_library')?['Hidden'], false), not(empty(body('Read_library')?['RootFolder']?['ServerRelativeUrl'])), equals(toLower(body('Read_folder')?['UniqueId']), toLower(outputs('Resolved')?['folderId'])), equals(body('Read_folder')?['ServerRelativeUrl'], outputs('Resolved')?['folderServerRelativePath']), startsWith(toLower(body('Read_folder')?['ServerRelativeUrl']), toLower(concat(body('Read_library')?['RootFolder']?['ServerRelativeUrl'], '/'))))"
+       },
+       "schema": {
+        "type": "object",
+        "properties": {
+         "valid": {
+          "type": "boolean",
+          "enum": [
+           true
+          ]
+         }
+        },
+        "required": [
+         "valid"
+        ]
+       }
+      },
+      "description": "Verify captured IDs and the folder boundary so a same-path replacement or similarly named library cannot redirect reads.",
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     },
+     "If_worker_required": {
+      "actions": {
+       "Read_worker": {
+        "runAfter": {},
+        "type": "OpenApiConnection",
+        "inputs": {
+         "host": {
+          "connectionName": "shared_sharepointonline",
+          "operationId": "HttpRequest",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+         },
+         "parameters": {
+          "dataset": "@outputs('Site')",
+          "parameters/method": "GET",
+          "parameters/uri": "_api/web/currentuser?$select=Id",
+          "parameters/headers": {
+           "Accept": "application/json;odata=nometadata"
+          }
+         },
+         "authentication": "@parameters('$authentication')",
+         "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs",
+           "outputs"
+          ]
+         }
+        }
+       },
+       "Assert_worker": {
+        "runAfter": {
+         "Read_worker": [
+          "Succeeded"
+         ]
+        },
+        "type": "ParseJson",
+        "inputs": {
+         "content": {
+          "valid": "@greater(int(coalesce(body('Read_worker')?['Id'], 0)), 0)"
+         },
+         "schema": {
+          "type": "object",
+          "properties": {
+           "valid": {
+            "type": "boolean",
+            "enum": [
+             true
+            ]
+           }
+          },
+          "required": [
+           "valid"
+          ]
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       }
+      },
+      "runAfter": {
+       "Assert_destination": [
+        "Succeeded"
+       ]
+      },
+      "else": {
+       "actions": {}
+      },
+      "expression": "@not(equals(body('Parse_request')?['operation'], 'Discover'))",
+      "type": "If"
+     },
+     "If_write_request": {
+      "actions": {
+       "Mutation_input_error": {
+        "runAfter": {},
+        "type": "SetVariable",
+        "inputs": {
+         "name": "ErrorCode",
+         "value": "InvalidInput"
+        }
+       },
+       "Parse_write": {
+        "runAfter": {
+         "Mutation_input_error": [
+          "Succeeded"
+         ]
+        },
+        "type": "ParseJson",
+        "inputs": {
+         "content": "@json(body('Parse_request')?['mutation'])",
+         "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "documentId": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+           },
+           "intent": {
+            "type": "string",
+            "minLength": 1
+           },
+           "significantUpdate": {
+            "type": "boolean",
+            "enum": [
+             true
+            ]
+           },
+           "content": {
+            "type": "object",
+            "properties": {
+             "$content-type": {
+              "type": "string",
+              "enum": [
+               "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              ]
+             },
+             "$content": {
+              "type": "string",
+              "minLength": 4,
+              "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+             }
+            },
+            "required": [
+             "$content-type",
+             "$content"
+            ]
+           }
+          },
+          "required": [
+           "documentId",
+           "intent",
+           "significantUpdate",
+           "content"
+          ]
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "Write_byte_count": {
+        "runAfter": {
+         "Parse_write": [
+          "Succeeded"
+         ]
+        },
+        "type": "Compose",
+        "inputs": "@sub(div(mul(length(body('Parse_write')?['content']?['$content']), 3), 4), if(endsWith(body('Parse_write')?['content']?['$content'], '=='), 2, if(endsWith(body('Parse_write')?['content']?['$content'], '='), 1, 0)))",
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "Assert_write_inputs": {
+        "runAfter": {
+         "Write_byte_count": [
+          "Succeeded"
+         ]
+        },
+        "type": "ParseJson",
+        "inputs": {
+         "content": {
+          "valid": "@and(not(equals(toLower(body('Parse_write')?['documentId']), '00000000-0000-0000-0000-000000000000')), not(empty(trim(body('Parse_write')?['intent']))), greater(outputs('Write_byte_count'), 0))"
+         },
+         "schema": {
+          "type": "object",
+          "properties": {
+           "valid": {
+            "type": "boolean",
+            "enum": [
+             true
+            ]
+           }
+          },
+          "required": [
+           "valid"
+          ]
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "Write_policy_error": {
+        "runAfter": {
+         "Assert_write_inputs": [
+          "Succeeded"
+         ]
+        },
+        "type": "SetVariable",
+        "inputs": {
+         "name": "ErrorCode",
+         "value": "DestinationChanged"
+        }
+       },
+       "Assert_write_library": {
+        "runAfter": {
+         "Write_policy_error": [
+          "Succeeded"
+         ]
+        },
+        "type": "ParseJson",
+        "inputs": {
+         "content": {
+          "valid": "@and(equals(body('Read_library')?['EnableVersioning'], true), equals(body('Read_library')?['EnableMinorVersions'], true), contains(createArray(1, 2), body('Read_library')?['DraftVersionVisibility']))"
+         },
+         "schema": {
+          "type": "object",
+          "properties": {
+           "valid": {
+            "type": "boolean",
+            "enum": [
+             true
+            ]
+           }
+          },
+          "required": [
+           "valid"
+          ]
+         }
+        },
+        "description": "Never repair library policies at runtime or write into a destination no longer configured for restricted minor drafts.",
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "Write_metadata_suffix": {
+        "runAfter": {
+         "Assert_write_library": [
+          "Succeeded"
+         ]
+        },
+        "type": "Compose",
+        "inputs": "?$select=UniqueId,ServerRelativeUrl,ETag,Length,Level,CheckOutType,UIVersionLabel,TimeLastModified,CheckedOutByUser/Id,ListItemAllFields/Id,ListItemAllFields/KMACreated,ListItemAllFields/KMADocumentId,ListItemAllFields/KMAIntent,ListItemAllFields/AuthorId,ListItemAllFields/EditorId&$expand=CheckedOutByUser,ListItemAllFields",
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       }
+      },
+      "runAfter": {
+       "If_worker_required": [
+        "Succeeded"
+       ]
+      },
+      "else": {
+       "actions": {}
+      },
+      "expression": "@contains(createArray('Create', 'Update'), body('Parse_request')?['operation'])",
+      "type": "If"
+     },
+     "Dispatch_operation": {
+      "runAfter": {
+       "If_write_request": [
+        "Succeeded"
+       ]
+      },
+      "cases": {
+       "Discover": {
+        "case": "Discover",
+        "actions": {
+         "Discovery_error": {
+          "runAfter": {},
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "DiscoveryIncomplete"
+          }
+         },
+         "Query_uri": {
+          "runAfter": {
+           "Discovery_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat(outputs('Library_endpoint'), '/items?$select=Id,FileLeafRef,FileDirRef,KMACreated,KMADocumentId,KMAIntent,File/UniqueId,File/ServerRelativeUrl,File/ETag,File/Length,File/Level,File/CheckOutType,File/UIVersionLabel,File/TimeLastModified&$expand=File&$filter=FSObjType eq 0 and (FileDirRef eq ', decodeUriComponent('%27'), uriComponent(replace(outputs('Resolved')?['folderServerRelativePath'], decodeUriComponent('%27'), decodeUriComponent('%27%27'))), decodeUriComponent('%27'), ' or startswith(FileDirRef,', decodeUriComponent('%27'), uriComponent(replace(concat(outputs('Resolved')?['folderServerRelativePath'], '/'), decodeUriComponent('%27'), decodeUriComponent('%27%27'))), decodeUriComponent('%27'), '))&$orderby=Id asc&$top=1000')",
+          "description": "Escape OData quotes before URI encoding; the slash boundary includes descendants but excludes similarly prefixed siblings.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Initial_page": {
+          "runAfter": {
+           "Query_uri": [
+            "Succeeded"
+           ]
+          },
+          "type": "Select",
+          "inputs": {
+           "from": "@createArray(outputs('Query_uri'))",
+           "select": "@item()"
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "First_page": {
+          "runAfter": {
+           "Initial_page": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "NextPage",
+           "value": "@first(body('Initial_page'))"
+          }
+         },
+         "Read_all_pages": {
+          "actions": {
+           "Assert_new_page": {
+            "runAfter": {},
+            "type": "ParseJson",
+            "inputs": {
+             "content": {
+              "valid": "@not(contains(variables('VisitedPages'), variables('NextPage')))"
+             },
+             "schema": {
+              "type": "object",
+              "properties": {
+               "valid": {
+                "type": "boolean",
+                "enum": [
+                 true
+                ]
+               }
+              },
+              "required": [
+               "valid"
+              ]
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs"
+              ]
+             }
+            }
+           },
+           "Current_page": {
+            "runAfter": {
+             "Assert_new_page": [
+              "Succeeded"
+             ]
+            },
+            "type": "Select",
+            "inputs": {
+             "from": "@createArray(variables('NextPage'))",
+             "select": "@item()"
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Remember_page": {
+            "runAfter": {
+             "Current_page": [
+              "Succeeded"
+             ]
+            },
+            "type": "AppendToArrayVariable",
+            "inputs": {
+             "name": "VisitedPages",
+             "value": "@first(body('Current_page'))"
+            }
+           },
+           "List_page": {
+            "runAfter": {
+             "Remember_page": [
+              "Succeeded"
+             ]
+            },
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Site')",
+              "parameters/method": "GET",
+              "parameters/uri": "@variables('NextPage')",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata"
+              }
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "fixed",
+              "count": 2,
+              "interval": "PT5S"
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Parse_page": {
+            "runAfter": {
+             "List_page": [
+              "Succeeded"
+             ]
+            },
+            "type": "ParseJson",
+            "inputs": {
+             "content": "@body('List_page')",
+             "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "odata.nextLink": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "@odata.nextLink": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "odata.metadata": {
+                "type": "string"
+               },
+               "@odata.context": {
+                "type": "string"
+               },
+               "value": {
+                "type": "array",
+                "items": {
+                 "type": "object",
+                 "properties": {
+                  "Id": {
+                   "type": "integer",
+                   "minimum": 1
+                  },
+                  "FileLeafRef": {
+                   "type": "string",
+                   "minLength": 1
+                  },
+                  "FileDirRef": {
+                   "type": "string",
+                   "minLength": 1
+                  },
+                  "KMACreated": {
+                   "type": [
+                    "boolean",
+                    "null"
+                   ]
+                  },
+                  "KMADocumentId": {
+                   "type": [
+                    "string",
+                    "null"
+                   ]
+                  },
+                  "KMAIntent": {
+                   "type": [
+                    "string",
+                    "null"
+                   ]
+                  },
+                  "File": {
+                   "type": "object",
+                   "properties": {
+                    "UniqueId": {
+                     "type": "string",
+                     "minLength": 36,
+                     "maxLength": 36,
+                     "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                    },
+                    "ServerRelativeUrl": {
+                     "type": "string",
+                     "minLength": 1
+                    },
+                    "ETag": {
+                     "type": "string",
+                     "minLength": 1
+                    },
+                    "Length": {
+                     "type": [
+                      "string",
+                      "integer"
+                     ],
+                     "pattern": "^[0-9]+$",
+                     "minimum": 0
+                    },
+                    "Level": {
+                     "type": "integer"
+                    },
+                    "CheckOutType": {
+                     "type": "integer"
+                    },
+                    "UIVersionLabel": {
+                     "type": "string",
+                     "minLength": 1
+                    },
+                    "TimeLastModified": {
+                     "type": "string",
+                     "minLength": 1
+                    }
+                   },
+                   "required": [
+                    "UniqueId",
+                    "ServerRelativeUrl",
+                    "ETag",
+                    "Length",
+                    "Level",
+                    "CheckOutType",
+                    "UIVersionLabel",
+                    "TimeLastModified"
+                   ]
+                  }
+                 },
+                 "required": [
+                  "Id",
+                  "FileLeafRef",
+                  "FileDirRef",
+                  "KMACreated",
+                  "KMADocumentId",
+                  "KMAIntent",
+                  "File"
+                 ]
+                }
+               }
+              },
+              "required": [
+               "value"
+              ]
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs"
+              ]
+             }
+            }
+           },
+           "Invalid_candidates": {
+            "runAfter": {
+             "Parse_page": [
+              "Succeeded"
+             ]
+            },
+            "type": "Query",
+            "inputs": {
+             "from": "@body('Parse_page')?['value']",
+             "where": "@not(and(not(equals(item()?['File']?['UniqueId'], '00000000-0000-0000-0000-000000000000')), or(equals(item()?['FileDirRef'], outputs('Resolved')?['folderServerRelativePath']), startsWith(item()?['FileDirRef'], concat(outputs('Resolved')?['folderServerRelativePath'], '/'))), equals(item()?['File']?['ServerRelativeUrl'], concat(item()?['FileDirRef'], '/', item()?['FileLeafRef']))))"
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Assert_candidates": {
+            "runAfter": {
+             "Invalid_candidates": [
+              "Succeeded"
+             ]
+            },
+            "type": "ParseJson",
+            "inputs": {
+             "content": {
+              "valid": "@empty(body('Invalid_candidates'))"
+             },
+             "schema": {
+              "type": "object",
+              "properties": {
+               "valid": {
+                "type": "boolean",
+                "enum": [
+                 true
+                ]
+               }
+              },
+              "required": [
+               "valid"
+              ]
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs"
+              ]
+             }
+            }
+           },
+           "Intent_candidates": {
+            "runAfter": {
+             "Assert_candidates": [
+              "Succeeded"
+             ]
+            },
+            "type": "Query",
+            "inputs": {
+             "from": "@body('Parse_page')?['value']",
+             "where": "@not(empty(trim(coalesce(item()?['KMAIntent'], ''))))"
+            },
+            "description": "Multiline KMAIntent cannot use a REST filter. Return populated intents for deduplication and LLM matching, regardless of ownership.",
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Select_documents": {
+            "runAfter": {
+             "Intent_candidates": [
+              "Succeeded"
+             ]
+            },
+            "type": "Select",
+            "inputs": {
+             "from": "@body('Intent_candidates')",
+             "select": {
+              "siteUrl": "@outputs('Site')",
+              "fileId": "@item()?['File']?['UniqueId']",
+              "itemId": "@item()?['Id']",
+              "fileName": "@item()?['FileLeafRef']",
+              "serverRelativePath": "@item()?['File']?['ServerRelativeUrl']",
+              "eTag": "@item()?['File']?['ETag']",
+              "length": "@item()?['File']?['Length']",
+              "version": "@item()?['File']?['UIVersionLabel']",
+              "level": "@item()?['File']?['Level']",
+              "checkOutType": "@item()?['File']?['CheckOutType']",
+              "modified": "@item()?['File']?['TimeLastModified']",
+              "kmaCreated": "@item()?['KMACreated']",
+              "documentId": "@item()?['KMADocumentId']",
+              "intent": "@item()?['KMAIntent']"
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Combined_documents": {
+            "runAfter": {
+             "Select_documents": [
+              "Succeeded"
+             ]
+            },
+            "type": "Compose",
+            "inputs": "@union(variables('Documents'), body('Select_documents'))",
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs"
+              ]
+             }
+            }
+           },
+           "Accumulated_documents": {
+            "runAfter": {
+             "Combined_documents": [
+              "Succeeded"
+             ]
+            },
+            "type": "Select",
+            "inputs": {
+             "from": "@createArray(outputs('Combined_documents'))",
+             "select": "@item()"
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Remember_documents": {
+            "runAfter": {
+             "Accumulated_documents": [
+              "Succeeded"
+             ]
+            },
+            "type": "SetVariable",
+            "inputs": {
+             "name": "Documents",
+             "value": "@first(body('Accumulated_documents'))"
+            }
+           },
+           "Next_link": {
+            "runAfter": {
+             "Remember_documents": [
+              "Succeeded"
+             ]
+            },
+            "type": "Compose",
+            "inputs": "@if(empty(body('Parse_page')?['@odata.nextLink']), coalesce(body('Parse_page')?['odata.nextLink'], ''), body('Parse_page')?['@odata.nextLink'])",
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs"
+              ]
+             }
+            }
+           },
+           "Assert_next_link": {
+            "runAfter": {
+             "Next_link": [
+              "Succeeded"
+             ]
+            },
+            "type": "ParseJson",
+            "inputs": {
+             "content": {
+              "valid": "@and(or(empty(body('Parse_page')?['@odata.nextLink']), empty(body('Parse_page')?['odata.nextLink']), equals(body('Parse_page')?['@odata.nextLink'], body('Parse_page')?['odata.nextLink'])), if(empty(outputs('Next_link')), true, and(startsWith(toLower(outputs('Next_link')), toLower(concat(outputs('Site'), '/'))), equals(toLower(decodeUriComponent(uriPath(outputs('Next_link')))), toLower(concat(if(equals(uriPath(outputs('Site')), '/'), '', decodeUriComponent(uriPath(outputs('Site')))), '/', outputs('Library_endpoint'), '/items'))), or(contains(outputs('Next_link'), '?$skiptoken='), contains(outputs('Next_link'), '&$skiptoken=')), not(empty(first(split(last(split(outputs('Next_link'), '$skiptoken=')), '&')))), not(contains(outputs('Next_link'), '#')))))"
+             },
+             "schema": {
+              "type": "object",
+              "properties": {
+               "valid": {
+                "type": "boolean",
+                "enum": [
+                 true
+                ]
+               }
+              },
+              "required": [
+               "valid"
+              ]
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs"
+              ]
+             }
+            }
+           },
+           "Next_page": {
+            "runAfter": {
+             "Assert_next_link": [
+              "Succeeded"
+             ]
+            },
+            "type": "Select",
+            "inputs": {
+             "from": "@createArray(if(empty(outputs('Next_link')), '', concat(outputs('Query_uri'), '&$skiptoken=', first(split(last(split(outputs('Next_link'), '$skiptoken=')), '&')))))",
+             "select": "@item()"
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Remember_next_page": {
+            "runAfter": {
+             "Next_page": [
+              "Succeeded"
+             ]
+            },
+            "type": "SetVariable",
+            "inputs": {
+             "name": "NextPage",
+             "value": "@first(body('Next_page'))"
+            },
+            "description": "Reuse only the validated skip token; rebuild the scoped query instead of following the provider URL."
+           }
+          },
+          "runAfter": {
+           "First_page": [
+            "Succeeded"
+           ]
+          },
+          "expression": "@or(empty(variables('NextPage')), not(equals(actions('Remember_next_page')?['status'], 'Succeeded')))",
+          "limit": {
+           "count": 5000,
+           "timeout": "PT1H"
+          },
+          "type": "Until",
+          "description": "Stop on exhausted pages or a failed iteration; the final assertion prevents successful partial discovery."
+         },
+         "Assert_paging_complete": {
+          "runAfter": {
+           "Read_all_pages": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@empty(variables('NextPage'))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         }
+        }
+       },
+       "Download": {
+        "case": "Download",
+        "actions": {
+         "Selection_error": {
+          "runAfter": {},
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "InvalidInput"
+          }
+         },
+         "Parse_selection": {
+          "runAfter": {
+           "Selection_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": "@json(body('Parse_request')?['selection'])",
+           "schema": {
+            "type": "object",
+            "properties": {
+             "fileId": {
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+             },
+             "eTag": {
+              "type": "string",
+              "minLength": 1
+             },
+             "source": {
+              "type": "object",
+              "properties": {
+               "siteUrl": {
+                "type": "string",
+                "minLength": 1
+               },
+               "serverRelativePath": {
+                "type": "string",
+                "minLength": 1
+               }
+              },
+              "required": [
+               "siteUrl",
+               "serverRelativePath"
+              ]
+             }
+            },
+            "required": [
+             "fileId",
+             "eTag"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Assert_selection": {
+          "runAfter": {
+           "Parse_selection": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@not(equals(body('Parse_selection')?['fileId'], '00000000-0000-0000-0000-000000000000'))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Source_site": {
+          "runAfter": {
+           "Assert_selection": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@if(endsWith(coalesce(body('Parse_selection')?['source']?['siteUrl'], outputs('Site')), '/'), substring(coalesce(body('Parse_selection')?['source']?['siteUrl'], outputs('Site')), 0, sub(length(coalesce(body('Parse_selection')?['source']?['siteUrl'], outputs('Site'))), 1)), coalesce(body('Parse_selection')?['source']?['siteUrl'], outputs('Site')))",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Assert_source": {
+          "runAfter": {
+           "Source_site": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(equals(toLower(uriScheme(outputs('Source_site'))), 'https'), equals(uriPort(outputs('Source_site')), 443), or(endsWith(toLower(uriHost(outputs('Source_site'))), '.sharepoint.com'), endsWith(toLower(uriHost(outputs('Source_site'))), '.sharepoint.us'), endsWith(toLower(uriHost(outputs('Source_site'))), '.sharepoint-mil.us'), endsWith(toLower(uriHost(outputs('Source_site'))), '.sharepoint.cn'), endsWith(toLower(uriHost(outputs('Source_site'))), '.sharepoint.de')), not(contains(outputs('Source_site'), '?')), not(contains(outputs('Source_site'), '#')), not(contains(outputs('Source_site'), '@')), not(endsWith(outputs('Source_site'), '/')), if(empty(body('Parse_selection')?['source']), true, and(startsWith(body('Parse_selection')?['source']?['serverRelativePath'], concat(if(equals(uriPath(outputs('Source_site')), '/'), '', decodeUriComponent(uriPath(outputs('Source_site')))), '/')), not(endsWith(body('Parse_selection')?['source']?['serverRelativePath'], '/')))))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "description": "The trusted parent supplies approved search sources; require exact path binding outside the publishing folder.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Document_error": {
+          "runAfter": {
+           "Assert_source": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "DocumentChanged"
+          }
+         },
+         "Document_endpoint": {
+          "runAfter": {
+           "Document_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat('_api/web/GetFileById(', decodeUriComponent('%27'), body('Parse_selection')?['fileId'], decodeUriComponent('%27'), ')')",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Metadata_uri": {
+          "runAfter": {
+           "Document_endpoint": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat(outputs('Document_endpoint'), '?$select=UniqueId,ServerRelativeUrl,ETag,Length,Level,CheckOutType,UIVersionLabel,TimeLastModified,ListItemAllFields/*&$expand=ListItemAllFields')",
+          "description": "Read available item fields without naming optional KMA columns that may not exist in a customer library.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Read_document": {
+          "runAfter": {
+           "Metadata_uri": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Source_site')",
+            "parameters/method": "GET",
+            "parameters/uri": "@outputs('Metadata_uri')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "Parse_document_metadata": {
+          "runAfter": {
+           "Read_document": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": "@body('Read_document')",
+           "schema": {
+            "type": "object",
+            "properties": {
+             "UniqueId": {
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36
+             },
+             "ServerRelativeUrl": {
+              "type": "string",
+              "minLength": 1
+             },
+             "ETag": {
+              "type": "string",
+              "minLength": 1
+             },
+             "Length": {
+              "type": [
+               "string",
+               "integer"
+              ],
+              "pattern": "^[0-9]+$",
+              "minimum": 0
+             },
+             "Level": {
+              "type": "integer"
+             },
+             "CheckOutType": {
+              "type": "integer"
+             },
+             "UIVersionLabel": {
+              "type": "string",
+              "minLength": 1
+             },
+             "TimeLastModified": {
+              "type": "string",
+              "minLength": 1
+             },
+             "ListItemAllFields": {
+              "type": "object",
+              "properties": {
+               "Id": {
+                "type": "integer",
+                "minimum": 1
+               },
+               "KMACreated": {
+                "type": [
+                 "boolean",
+                 "null"
+                ]
+               },
+               "KMADocumentId": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "KMAIntent": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               }
+              },
+              "required": [
+               "Id"
+              ]
+             }
+            },
+            "required": [
+             "UniqueId",
+             "ServerRelativeUrl",
+             "ETag",
+             "Length",
+             "Level",
+             "CheckOutType",
+             "UIVersionLabel",
+             "TimeLastModified",
+             "ListItemAllFields"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Assert_selected_document": {
+          "runAfter": {
+           "Parse_document_metadata": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(equals(toLower(body('Read_document')?['UniqueId']), toLower(body('Parse_selection')?['fileId'])), equals(body('Read_document')?['ETag'], body('Parse_selection')?['eTag']), if(empty(body('Parse_selection')?['source']), startsWith(body('Read_document')?['ServerRelativeUrl'], concat(outputs('Resolved')?['folderServerRelativePath'], '/')), equals(body('Read_document')?['ServerRelativeUrl'], body('Parse_selection')?['source']?['serverRelativePath'])), greater(int(body('Read_document')?['Length']), 0), not(empty(body('Read_document')?['UIVersionLabel'])))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Download_error": {
+          "runAfter": {
+           "Assert_selected_document": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "DownloadIncomplete"
+          }
+         },
+         "Download_content": {
+          "runAfter": {
+           "Download_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Source_site')",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Document_endpoint'), '/$value')",
+            "parameters/headers": {
+             "Accept": "application/octet-stream",
+             "If-Match": "@body('Parse_selection')?['eTag']"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "Parse_content": {
+          "runAfter": {
+           "Download_content": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": "@body('Download_content')",
+           "schema": {
+            "type": "object",
+            "properties": {
+             "$content-type": {
+              "type": "string",
+              "minLength": 1
+             },
+             "$content": {
+              "type": "string",
+              "minLength": 4,
+              "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+             }
+            },
+            "required": [
+             "$content-type",
+             "$content"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Assert_full_length": {
+          "runAfter": {
+           "Parse_content": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@equals(sub(div(mul(length(body('Parse_content')?['$content']), 3), 4), if(endsWith(body('Parse_content')?['$content'], '=='), 2, if(endsWith(body('Parse_content')?['$content'], '='), 1, 0))), int(body('Read_document')?['Length']))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "description": "Base64 represents three bytes per four characters; subtract padding to detect truncated content without decoding it.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Readback_error": {
+          "runAfter": {
+           "Assert_full_length": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "DocumentChanged"
+          }
+         },
+         "Read_document_again": {
+          "runAfter": {
+           "Readback_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Source_site')",
+            "parameters/method": "GET",
+            "parameters/uri": "@outputs('Metadata_uri')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "Assert_unchanged_document": {
+          "runAfter": {
+           "Read_document_again": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(equals(toLower(body('Read_document_again')?['UniqueId']), toLower(body('Parse_selection')?['fileId'])), equals(body('Read_document_again')?['ETag'], body('Parse_selection')?['eTag']), equals(body('Read_document_again')?['ServerRelativeUrl'], body('Read_document')?['ServerRelativeUrl']), equals(body('Read_document_again')?['Length'], body('Read_document')?['Length']), equals(body('Read_document_again')?['ListItemAllFields']?['KMACreated'], body('Read_document')?['ListItemAllFields']?['KMACreated']), equals(body('Read_document_again')?['UIVersionLabel'], body('Read_document')?['UIVersionLabel']), equals(body('Read_document_again')?['CheckOutType'], body('Read_document')?['CheckOutType']), equals(body('Read_document_again')?['Level'], body('Read_document')?['Level']), equals(body('Read_document_again')?['TimeLastModified'], body('Read_document')?['TimeLastModified']), equals(body('Read_document_again')?['ListItemAllFields']?['Id'], body('Read_document')?['ListItemAllFields']?['Id']), equals(body('Read_document_again')?['ListItemAllFields']?['KMADocumentId'], body('Read_document')?['ListItemAllFields']?['KMADocumentId']), equals(body('Read_document_again')?['ListItemAllFields']?['KMAIntent'], body('Read_document')?['ListItemAllFields']?['KMAIntent']))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "description": "Recheck identity, version, and governance after reading bytes; If-Match alone does not cover the whole read.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Downloaded_document": {
+          "runAfter": {
+           "Assert_unchanged_document": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": {
+           "siteUrl": "@outputs('Source_site')",
+           "fileId": "@body('Read_document_again')?['UniqueId']",
+           "itemId": "@body('Read_document_again')?['ListItemAllFields']?['Id']",
+           "serverRelativePath": "@body('Read_document_again')?['ServerRelativeUrl']",
+           "eTag": "@body('Read_document_again')?['ETag']",
+           "length": "@body('Read_document_again')?['Length']",
+           "version": "@body('Read_document_again')?['UIVersionLabel']",
+           "level": "@body('Read_document_again')?['Level']",
+           "checkOutType": "@body('Read_document_again')?['CheckOutType']",
+           "modified": "@body('Read_document_again')?['TimeLastModified']",
+           "kmaCreated": "@body('Read_document_again')?['ListItemAllFields']?['KMACreated']",
+           "documentId": "@body('Read_document_again')?['ListItemAllFields']?['KMADocumentId']",
+           "intent": "@body('Read_document_again')?['ListItemAllFields']?['KMAIntent']",
+           "content": "@body('Parse_content')",
+           "canUpdate": "@and(equals(outputs('Source_site'), outputs('Site')), startsWith(body('Read_document_again')?['ServerRelativeUrl'], concat(outputs('Resolved')?['folderServerRelativePath'], '/')), equals(body('Read_document_again')?['ListItemAllFields']?['KMACreated'], true), not(empty(body('Read_document_again')?['ListItemAllFields']?['KMADocumentId'])), equals(body('Read_document_again')?['ListItemAllFields']?['AuthorId'], body('Read_worker')?['Id']), equals(body('Read_document_again')?['ListItemAllFields']?['EditorId'], body('Read_worker')?['Id']), equals(body('Read_document_again')?['Level'], 2), equals(body('Read_document_again')?['CheckOutType'], 2), startsWith(body('Read_document_again')?['UIVersionLabel'], '0.'), equals(body('Read_library')?['EnableVersioning'], true), equals(body('Read_library')?['EnableMinorVersions'], true), contains(createArray(1, 2), body('Read_library')?['DraftVersionVisibility']))"
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         }
+        }
+       },
+       "Create": {
+        "case": "Create",
+        "actions": {
+         "Create_error": {
+          "runAfter": {},
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "DocumentConflict"
+          }
+         },
+         "Create_path": {
+          "runAfter": {
+           "Create_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat(outputs('Resolved')?['folderServerRelativePath'], '/KMA-', toLower(body('Parse_write')?['documentId']), '.docx')",
+          "description": "Reuse the caller's stable document GUID across retries; a collision must never overwrite or produce a second document.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Find_created_document": {
+          "runAfter": {
+           "Create_path": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Site')",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Library_endpoint'), '/items?$select=Id,File/UniqueId,File/ServerRelativeUrl&$expand=File&$filter=KMADocumentId eq ', decodeUriComponent('%27'), toLower(body('Parse_write')?['documentId']), decodeUriComponent('%27'), '&$top=2')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          },
+          "description": "Reconcile a completed delivery by indexed document identity before attempting a non-overwriting create.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "Parse_created_matches": {
+          "runAfter": {
+           "Find_created_document": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": "@body('Find_created_document')",
+           "schema": {
+            "type": "object",
+            "properties": {
+             "value": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "Id": {
+                 "type": "integer",
+                 "minimum": 1
+                },
+                "File": {
+                 "type": "object",
+                 "properties": {
+                  "UniqueId": {
+                   "type": "string",
+                   "minLength": 36,
+                   "maxLength": 36,
+                   "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  },
+                  "ServerRelativeUrl": {
+                   "type": "string",
+                   "minLength": 1
+                  }
+                 },
+                 "required": [
+                  "UniqueId",
+                  "ServerRelativeUrl"
+                 ]
+                }
+               },
+               "required": [
+                "Id",
+                "File"
+               ]
+              }
+             },
+             "@odata.nextLink": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "odata.nextLink": {
+              "type": [
+               "string",
+               "null"
+              ]
+             }
+            },
+            "required": [
+             "value"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Assert_creation_identity_unique": {
+          "runAfter": {
+           "Parse_created_matches": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(lessOrEquals(length(body('Parse_created_matches')?['value']), 1), empty(body('Parse_created_matches')?['@odata.nextLink']), empty(body('Parse_created_matches')?['odata.nextLink']))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "If_existing_created": {
+          "actions": {
+           "Assert_existing_created_path": {
+            "runAfter": {},
+            "type": "ParseJson",
+            "inputs": {
+             "content": {
+              "valid": "@and(equals(first(body('Parse_created_matches')?['value'])?['File']?['ServerRelativeUrl'], outputs('Create_path')), not(equals(toLower(first(body('Parse_created_matches')?['value'])?['File']?['UniqueId']), '00000000-0000-0000-0000-000000000000')))"
+             },
+             "schema": {
+              "type": "object",
+              "properties": {
+               "valid": {
+                "type": "boolean",
+                "enum": [
+                 true
+                ]
+               }
+              },
+              "required": [
+               "valid"
+              ]
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs"
+              ]
+             }
+            }
+           },
+           "Replayed_identity": {
+            "runAfter": {
+             "Assert_existing_created_path": [
+              "Succeeded"
+             ]
+            },
+            "type": "Select",
+            "inputs": {
+             "from": "@createArray(first(body('Parse_created_matches')?['value'])?['File']?['UniqueId'])",
+             "select": "@item()"
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Remember_replayed_id": {
+            "runAfter": {
+             "Replayed_identity": [
+              "Succeeded"
+             ]
+            },
+            "type": "SetVariable",
+            "inputs": {
+             "name": "WriteFileId",
+             "value": "@first(body('Replayed_identity'))"
+            }
+           },
+           "Replayed_path": {
+            "runAfter": {
+             "Remember_replayed_id": [
+              "Succeeded"
+             ]
+            },
+            "type": "Select",
+            "inputs": {
+             "from": "@createArray(outputs('Create_path'))",
+             "select": "@item()"
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Remember_replayed_path": {
+            "runAfter": {
+             "Replayed_path": [
+              "Succeeded"
+             ]
+            },
+            "type": "SetVariable",
+            "inputs": {
+             "name": "WritePath",
+             "value": "@first(body('Replayed_path'))"
+            }
+           },
+           "Mark_completed_creation": {
+            "runAfter": {
+             "Remember_replayed_path": [
+              "Succeeded"
+             ]
+            },
+            "type": "SetVariable",
+            "inputs": {
+             "name": "WriteAlreadyComplete",
+             "value": true
+            }
+           }
+          },
+          "runAfter": {
+           "Assert_creation_identity_unique": [
+            "Succeeded"
+           ]
+          },
+          "else": {
+           "actions": {
+            "Create_upload_error": {
+             "runAfter": {},
+             "type": "SetVariable",
+             "inputs": {
+              "name": "ErrorCode",
+              "value": "CreateIncomplete"
+             }
+            },
+            "Create_file": {
+             "runAfter": {
+              "Create_upload_error": [
+               "Succeeded"
+              ]
+             },
+             "type": "OpenApiConnection",
+             "inputs": {
+              "host": {
+               "connectionName": "shared_sharepointonline",
+               "operationId": "HttpRequest",
+               "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+               "dataset": "@outputs('Site')",
+               "parameters/method": "POST",
+               "parameters/uri": "@concat(first(split(outputs('Folder_endpoint'), '?')), '/Files/AddUsingPath(decodedurl=', decodeUriComponent('%27'), 'KMA-', toLower(body('Parse_write')?['documentId']), '.docx', decodeUriComponent('%27'), ',overwrite=false)')",
+               "parameters/headers": {
+                "Accept": "application/json;odata=nometadata",
+                "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+               },
+               "parameters/body": "@base64ToBinary(body('Parse_write')?['content']?['$content'])"
+              },
+              "authentication": "@parameters('$authentication')",
+              "retryPolicy": {
+               "type": "none"
+              }
+             },
+             "runtimeConfiguration": {
+              "secureData": {
+               "properties": [
+                "inputs",
+                "outputs"
+               ]
+              }
+             }
+            },
+            "Parse_created_file": {
+             "runAfter": {
+              "Create_file": [
+               "Succeeded"
+              ]
+             },
+             "type": "ParseJson",
+             "inputs": {
+              "content": "@body('Create_file')",
+              "schema": {
+               "type": "object",
+               "properties": {
+                "UniqueId": {
+                 "type": "string",
+                 "minLength": 36,
+                 "maxLength": 36,
+                 "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+               },
+               "required": [
+                "UniqueId"
+               ]
+              }
+             },
+             "runtimeConfiguration": {
+              "secureData": {
+               "properties": [
+                "inputs"
+               ]
+              }
+             }
+            },
+            "Created_identity": {
+             "runAfter": {
+              "Parse_created_file": [
+               "Succeeded"
+              ]
+             },
+             "type": "Select",
+             "inputs": {
+              "from": "@createArray(body('Parse_created_file')?['UniqueId'])",
+              "select": "@item()"
+             },
+             "runtimeConfiguration": {
+              "secureData": {
+               "properties": [
+                "inputs",
+                "outputs"
+               ]
+              }
+             }
+            },
+            "Remember_created_id": {
+             "runAfter": {
+              "Created_identity": [
+               "Succeeded"
+              ]
+             },
+             "type": "SetVariable",
+             "inputs": {
+              "name": "WriteFileId",
+              "value": "@first(body('Created_identity'))"
+             }
+            },
+            "Created_path": {
+             "runAfter": {
+              "Remember_created_id": [
+               "Succeeded"
+              ]
+             },
+             "type": "Select",
+             "inputs": {
+              "from": "@createArray(outputs('Create_path'))",
+              "select": "@item()"
+             },
+             "runtimeConfiguration": {
+              "secureData": {
+               "properties": [
+                "inputs",
+                "outputs"
+               ]
+              }
+             }
+            },
+            "Remember_created_path": {
+             "runAfter": {
+              "Created_path": [
+               "Succeeded"
+              ]
+             },
+             "type": "SetVariable",
+             "inputs": {
+              "name": "WritePath",
+              "value": "@first(body('Created_path'))"
+             }
+            },
+            "Created_endpoint": {
+             "runAfter": {
+              "Remember_created_path": [
+               "Succeeded"
+              ]
+             },
+             "type": "Compose",
+             "inputs": "@concat('_api/web/GetFileById(', decodeUriComponent('%27'), variables('WriteFileId'), decodeUriComponent('%27'), ')')",
+             "runtimeConfiguration": {
+              "secureData": {
+               "properties": [
+                "inputs"
+               ]
+              }
+             }
+            },
+            "Read_created_file": {
+             "runAfter": {
+              "Created_endpoint": [
+               "Succeeded"
+              ]
+             },
+             "type": "OpenApiConnection",
+             "inputs": {
+              "host": {
+               "connectionName": "shared_sharepointonline",
+               "operationId": "HttpRequest",
+               "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+               "dataset": "@outputs('Site')",
+               "parameters/method": "GET",
+               "parameters/uri": "@concat(outputs('Created_endpoint'), outputs('Write_metadata_suffix'))",
+               "parameters/headers": {
+                "Accept": "application/json;odata=nometadata"
+               }
+              },
+              "authentication": "@parameters('$authentication')",
+              "retryPolicy": {
+               "type": "fixed",
+               "count": 2,
+               "interval": "PT5S"
+              }
+             },
+             "runtimeConfiguration": {
+              "secureData": {
+               "properties": [
+                "inputs",
+                "outputs"
+               ]
+              }
+             }
+            },
+            "Assert_created_file": {
+             "runAfter": {
+              "Read_created_file": [
+               "Succeeded"
+              ]
+             },
+             "type": "ParseJson",
+             "inputs": {
+              "content": {
+               "valid": "@and(not(equals(toLower(variables('WriteFileId')), '00000000-0000-0000-0000-000000000000')), equals(toLower(body('Read_created_file')?['UniqueId']), toLower(variables('WriteFileId'))), equals(body('Read_created_file')?['ServerRelativeUrl'], variables('WritePath')), equals(int(body('Read_created_file')?['Length']), outputs('Write_byte_count')), startsWith(body('Read_created_file')?['UIVersionLabel'], '0.'), equals(body('Read_created_file')?['ListItemAllFields']?['AuthorId'], body('Read_worker')?['Id']), equals(body('Read_created_file')?['ListItemAllFields']?['EditorId'], body('Read_worker')?['Id']), not(empty(body('Read_created_file')?['ETag'])), or(equals(body('Read_created_file')?['CheckOutType'], 2), and(equals(body('Read_created_file')?['CheckOutType'], 0), equals(body('Read_created_file')?['CheckedOutByUser']?['Id'], body('Read_worker')?['Id']))))"
+              },
+              "schema": {
+               "type": "object",
+               "properties": {
+                "valid": {
+                 "type": "boolean",
+                 "enum": [
+                  true
+                 ]
+                }
+               },
+               "required": [
+                "valid"
+               ]
+              }
+             },
+             "runtimeConfiguration": {
+              "secureData": {
+               "properties": [
+                "inputs"
+               ]
+              }
+             }
+            },
+            "If_checkout_created": {
+             "actions": {
+              "Check_out_created": {
+               "runAfter": {},
+               "type": "OpenApiConnection",
+               "inputs": {
+                "host": {
+                 "connectionName": "shared_sharepointonline",
+                 "operationId": "HttpRequest",
+                 "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+                },
+                "parameters": {
+                 "dataset": "@outputs('Site')",
+                 "parameters/method": "POST",
+                 "parameters/uri": "@concat(outputs('Created_endpoint'), '/CheckOut()')",
+                 "parameters/headers": {
+                  "Accept": "application/json;odata=nometadata",
+                  "If-Match": "@body('Read_created_file')?['ETag']"
+                 }
+                },
+                "authentication": "@parameters('$authentication')",
+                "retryPolicy": {
+                 "type": "none"
+                }
+               },
+               "runtimeConfiguration": {
+                "secureData": {
+                 "properties": [
+                  "inputs",
+                  "outputs"
+                 ]
+                }
+               }
+              }
+             },
+             "runAfter": {
+              "Assert_created_file": [
+               "Succeeded"
+              ]
+             },
+             "else": {
+              "actions": {}
+             },
+             "expression": "@equals(body('Read_created_file')?['CheckOutType'], 2)",
+             "type": "If"
+            },
+            "Read_locked_create": {
+             "runAfter": {
+              "If_checkout_created": [
+               "Succeeded"
+              ]
+             },
+             "type": "OpenApiConnection",
+             "inputs": {
+              "host": {
+               "connectionName": "shared_sharepointonline",
+               "operationId": "HttpRequest",
+               "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+               "dataset": "@outputs('Site')",
+               "parameters/method": "GET",
+               "parameters/uri": "@concat(outputs('Created_endpoint'), outputs('Write_metadata_suffix'))",
+               "parameters/headers": {
+                "Accept": "application/json;odata=nometadata"
+               }
+              },
+              "authentication": "@parameters('$authentication')",
+              "retryPolicy": {
+               "type": "fixed",
+               "count": 2,
+               "interval": "PT5S"
+              }
+             },
+             "runtimeConfiguration": {
+              "secureData": {
+               "properties": [
+                "inputs",
+                "outputs"
+               ]
+              }
+             }
+            },
+            "Assert_locked_create": {
+             "runAfter": {
+              "Read_locked_create": [
+               "Succeeded"
+              ]
+             },
+             "type": "ParseJson",
+             "inputs": {
+              "content": {
+               "valid": "@and(equals(body('Read_locked_create')?['UniqueId'], body('Read_created_file')?['UniqueId']), equals(body('Read_locked_create')?['ServerRelativeUrl'], variables('WritePath')), equals(body('Read_locked_create')?['Length'], body('Read_created_file')?['Length']), equals(body('Read_locked_create')?['UIVersionLabel'], body('Read_created_file')?['UIVersionLabel']), equals(body('Read_locked_create')?['TimeLastModified'], body('Read_created_file')?['TimeLastModified']), equals(body('Read_locked_create')?['ListItemAllFields']?['Id'], body('Read_created_file')?['ListItemAllFields']?['Id']), equals(body('Read_locked_create')?['ListItemAllFields']?['KMACreated'], body('Read_created_file')?['ListItemAllFields']?['KMACreated']), equals(body('Read_locked_create')?['ListItemAllFields']?['KMADocumentId'], body('Read_created_file')?['ListItemAllFields']?['KMADocumentId']), equals(body('Read_locked_create')?['ListItemAllFields']?['KMAIntent'], body('Read_created_file')?['ListItemAllFields']?['KMAIntent']), equals(body('Read_locked_create')?['ListItemAllFields']?['AuthorId'], body('Read_worker')?['Id']), equals(body('Read_locked_create')?['ListItemAllFields']?['EditorId'], body('Read_worker')?['Id']), equals(body('Read_locked_create')?['CheckOutType'], 0), equals(body('Read_locked_create')?['CheckedOutByUser']?['Id'], body('Read_worker')?['Id']))"
+              },
+              "schema": {
+               "type": "object",
+               "properties": {
+                "valid": {
+                 "type": "boolean",
+                 "enum": [
+                  true
+                 ]
+                }
+               },
+               "required": [
+                "valid"
+               ]
+              }
+             },
+             "runtimeConfiguration": {
+              "secureData": {
+               "properties": [
+                "inputs"
+               ]
+              }
+             }
+            }
+           }
+          },
+          "expression": "@equals(length(body('Parse_created_matches')?['value']), 1)",
+          "type": "If"
+         }
+        }
+       },
+       "Update": {
+        "case": "Update",
+        "actions": {
+         "Update_selection_error": {
+          "runAfter": {},
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "InvalidInput"
+          }
+         },
+         "Parse_update_selection": {
+          "runAfter": {
+           "Update_selection_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": "@json(body('Parse_request')?['selection'])",
+           "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "fileId": {
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36,
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+             },
+             "eTag": {
+              "type": "string",
+              "minLength": 1
+             }
+            },
+            "required": [
+             "fileId",
+             "eTag"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Assert_update_selection": {
+          "runAfter": {
+           "Parse_update_selection": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@not(equals(toLower(body('Parse_update_selection')?['fileId']), '00000000-0000-0000-0000-000000000000'))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Update_endpoint": {
+          "runAfter": {
+           "Assert_update_selection": [
+            "Succeeded"
+           ]
+          },
+          "type": "Compose",
+          "inputs": "@concat('_api/web/GetFileById(', decodeUriComponent('%27'), body('Parse_update_selection')?['fileId'], decodeUriComponent('%27'), ')')",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Update_version_error": {
+          "runAfter": {
+           "Update_endpoint": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "DocumentChanged"
+          }
+         },
+         "Read_update_file": {
+          "runAfter": {
+           "Update_version_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Site')",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Update_endpoint'), outputs('Write_metadata_suffix'))",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "Assert_update_version": {
+          "runAfter": {
+           "Read_update_file": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(equals(toLower(body('Read_update_file')?['UniqueId']), toLower(body('Parse_update_selection')?['fileId'])), not(empty(body('Read_update_file')?['ETag'])))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Eligibility_error": {
+          "runAfter": {
+           "Assert_update_version": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "DocumentNotEditable"
+          }
+         },
+         "Assert_update_eligible": {
+          "runAfter": {
+           "Eligibility_error": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(startsWith(body('Read_update_file')?['ServerRelativeUrl'], concat(outputs('Resolved')?['folderServerRelativePath'], '/')), equals(body('Read_update_file')?['ListItemAllFields']?['KMACreated'], true), equals(toLower(body('Read_update_file')?['ListItemAllFields']?['KMADocumentId']), toLower(body('Parse_write')?['documentId'])), equals(body('Read_update_file')?['ListItemAllFields']?['AuthorId'], body('Read_worker')?['Id']), equals(body('Read_update_file')?['ListItemAllFields']?['EditorId'], body('Read_worker')?['Id']), startsWith(body('Read_update_file')?['UIVersionLabel'], '0.'), equals(body('Read_update_file')?['Level'], 2), equals(body('Read_update_file')?['CheckOutType'], 2))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "description": "Ownership alone is insufficient: preserve customer edits, published documents, other workers' drafts, and existing checkouts.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Updated_identity": {
+          "runAfter": {
+           "Assert_update_eligible": [
+            "Succeeded"
+           ]
+          },
+          "type": "Select",
+          "inputs": {
+           "from": "@createArray(body('Parse_update_selection')?['fileId'])",
+           "select": "@item()"
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "Remember_updated_id": {
+          "runAfter": {
+           "Updated_identity": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "WriteFileId",
+           "value": "@first(body('Updated_identity'))"
+          }
+         },
+         "Remember_updated_path": {
+          "runAfter": {
+           "Remember_updated_id": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "WritePath",
+           "value": "@body('Read_update_file')?['ServerRelativeUrl']"
+          }
+         },
+         "Update_error": {
+          "runAfter": {
+           "Remember_updated_path": [
+            "Succeeded"
+           ]
+          },
+          "type": "SetVariable",
+          "inputs": {
+           "name": "ErrorCode",
+           "value": "UpdateIncomplete"
+          }
+         },
+         "If_update_current": {
+          "actions": {
+           "Check_out_update": {
+            "runAfter": {},
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Site')",
+              "parameters/method": "POST",
+              "parameters/uri": "@concat(outputs('Update_endpoint'), '/CheckOut()')",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata",
+               "If-Match": "@body('Read_update_file')?['ETag']"
+              }
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "none"
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Read_locked_update": {
+            "runAfter": {
+             "Check_out_update": [
+              "Succeeded"
+             ]
+            },
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Site')",
+              "parameters/method": "GET",
+              "parameters/uri": "@concat(outputs('Update_endpoint'), outputs('Write_metadata_suffix'))",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata"
+              }
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "fixed",
+              "count": 2,
+              "interval": "PT5S"
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           },
+           "Assert_locked_update": {
+            "runAfter": {
+             "Read_locked_update": [
+              "Succeeded"
+             ]
+            },
+            "type": "ParseJson",
+            "inputs": {
+             "content": {
+              "valid": "@and(equals(body('Read_locked_update')?['UniqueId'], body('Read_update_file')?['UniqueId']), equals(body('Read_locked_update')?['ServerRelativeUrl'], body('Read_update_file')?['ServerRelativeUrl']), equals(body('Read_locked_update')?['Length'], body('Read_update_file')?['Length']), equals(body('Read_locked_update')?['UIVersionLabel'], body('Read_update_file')?['UIVersionLabel']), equals(body('Read_locked_update')?['TimeLastModified'], body('Read_update_file')?['TimeLastModified']), equals(body('Read_locked_update')?['ListItemAllFields']?['KMACreated'], true), equals(body('Read_locked_update')?['ListItemAllFields']?['KMADocumentId'], body('Read_update_file')?['ListItemAllFields']?['KMADocumentId']), equals(body('Read_locked_update')?['ListItemAllFields']?['KMAIntent'], body('Read_update_file')?['ListItemAllFields']?['KMAIntent']), equals(body('Read_locked_update')?['ListItemAllFields']?['AuthorId'], body('Read_worker')?['Id']), equals(body('Read_locked_update')?['ListItemAllFields']?['EditorId'], body('Read_worker')?['Id']), equals(body('Read_locked_update')?['CheckOutType'], 0), equals(body('Read_locked_update')?['CheckedOutByUser']?['Id'], body('Read_worker')?['Id']), not(empty(body('Read_locked_update')?['ETag'])))"
+             },
+             "schema": {
+              "type": "object",
+              "properties": {
+               "valid": {
+                "type": "boolean",
+                "enum": [
+                 true
+                ]
+               }
+              },
+              "required": [
+               "valid"
+              ]
+             }
+            },
+            "description": "Checkout is not an eTag guarantee: reject a version or metadata change while acquiring it before uploading bytes.",
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs"
+              ]
+             }
+            }
+           },
+           "Update_content": {
+            "runAfter": {
+             "Assert_locked_update": [
+              "Succeeded"
+             ]
+            },
+            "type": "OpenApiConnection",
+            "inputs": {
+             "host": {
+              "connectionName": "shared_sharepointonline",
+              "operationId": "HttpRequest",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+             },
+             "parameters": {
+              "dataset": "@outputs('Site')",
+              "parameters/method": "POST",
+              "parameters/uri": "@concat(outputs('Update_endpoint'), '/$value')",
+              "parameters/headers": {
+               "Accept": "application/json;odata=nometadata",
+               "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+               "X-HTTP-Method": "PUT",
+               "If-Match": "@body('Read_locked_update')?['ETag']"
+              },
+              "parameters/body": "@base64ToBinary(body('Parse_write')?['content']?['$content'])"
+             },
+             "authentication": "@parameters('$authentication')",
+             "retryPolicy": {
+              "type": "none"
+             }
+            },
+            "runtimeConfiguration": {
+             "secureData": {
+              "properties": [
+               "inputs",
+               "outputs"
+              ]
+             }
+            }
+           }
+          },
+          "runAfter": {
+           "Update_error": [
+            "Succeeded"
+           ]
+          },
+          "else": {
+           "actions": {
+            "Mark_completed_update": {
+             "runAfter": {},
+             "type": "SetVariable",
+             "inputs": {
+              "name": "WriteAlreadyComplete",
+              "value": true
+             }
+            }
+           }
+          },
+          "expression": "@equals(body('Read_update_file')?['ETag'], body('Parse_update_selection')?['eTag'])",
+          "type": "If",
+          "description": "Never overwrite a stale baseline. Reconcile only an already-applied result by exact metadata and binary readback."
+         }
+        }
+       }
+      },
+      "default": {
+       "actions": {
+        "Reject_operation": {
+         "runAfter": {},
+         "type": "ParseJson",
+         "inputs": {
+          "content": {
+           "valid": false
+          },
+          "schema": {
+           "type": "object",
+           "properties": {
+            "valid": {
+             "type": "boolean",
+             "enum": [
+              true
+             ]
+            }
+           },
+           "required": [
+            "valid"
+           ]
+          }
+         },
+         "runtimeConfiguration": {
+          "secureData": {
+           "properties": [
+            "inputs"
+           ]
+          }
+         }
+        }
+       }
+      },
+      "expression": "@body('Parse_request')?['operation']",
+      "type": "Switch",
+      "description": "Each child invocation executes exactly one operation; the parent owns search, ranking, generation, and edit-versus-create decisions."
+     },
+     "If_finish_write": {
+      "actions": {
+       "Write_verification_error": {
+        "runAfter": {},
+        "type": "SetVariable",
+        "inputs": {
+         "name": "ErrorCode",
+         "value": "WriteVerificationFailed"
+        }
+       },
+       "Written_endpoint": {
+        "runAfter": {
+         "Write_verification_error": [
+          "Succeeded"
+         ]
+        },
+        "type": "Compose",
+        "inputs": "@concat('_api/web/GetFileById(', decodeUriComponent('%27'), variables('WriteFileId'), decodeUriComponent('%27'), ')')",
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "If_commit_write": {
+        "actions": {
+         "Read_write_item": {
+          "runAfter": {},
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Site')",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Written_endpoint'), '/ListItemAllFields?$select=Id,KMACreated,KMADocumentId,KMAIntent,AuthorId,EditorId')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=verbose"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "Assert_write_item": {
+          "runAfter": {
+           "Read_write_item": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(greater(int(coalesce(body('Read_write_item')?['d']?['Id'], 0)), 0), not(empty(body('Read_write_item')?['d']?['__metadata']?['etag'])), not(equals(body('Read_write_item')?['d']?['__metadata']?['etag'], '*')), not(empty(body('Read_write_item')?['d']?['__metadata']?['type'])), equals(body('Read_write_item')?['d']?['AuthorId'], body('Read_worker')?['Id']), equals(body('Read_write_item')?['d']?['EditorId'], body('Read_worker')?['Id']), if(equals(body('Parse_request')?['operation'], 'Update'), and(equals(body('Read_write_item')?['d']?['KMACreated'], true), equals(toLower(body('Read_write_item')?['d']?['KMADocumentId']), toLower(body('Parse_write')?['documentId']))), true))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "description": "List-item metadata needs its own eTag, not the file's content eTag.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Write_metadata": {
+          "runAfter": {
+           "Assert_write_item": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Site')",
+            "parameters/method": "POST",
+            "parameters/uri": "@concat(outputs('Written_endpoint'), '/ListItemAllFields')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=verbose",
+             "Content-Type": "application/json;odata=verbose",
+             "X-HTTP-Method": "MERGE",
+             "If-Match": "@body('Read_write_item')?['d']?['__metadata']?['etag']"
+            },
+            "parameters/body": "@string(setProperty(setProperty(setProperty(setProperty(json('{}'), '__metadata', setProperty(json('{}'), 'type', body('Read_write_item')?['d']?['__metadata']?['type'])), 'KMACreated', true), 'KMADocumentId', toLower(body('Parse_write')?['documentId'])), 'KMAIntent', body('Parse_write')?['intent']))"
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "none"
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "Read_before_checkin": {
+          "runAfter": {
+           "Write_metadata": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Site')",
+            "parameters/method": "GET",
+            "parameters/uri": "@concat(outputs('Written_endpoint'), outputs('Write_metadata_suffix'))",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "fixed",
+            "count": 2,
+            "interval": "PT5S"
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         },
+         "Assert_before_checkin": {
+          "runAfter": {
+           "Read_before_checkin": [
+            "Succeeded"
+           ]
+          },
+          "type": "ParseJson",
+          "inputs": {
+           "content": {
+            "valid": "@and(equals(toLower(body('Read_before_checkin')?['UniqueId']), toLower(variables('WriteFileId'))), equals(body('Read_before_checkin')?['ServerRelativeUrl'], variables('WritePath')), equals(int(body('Read_before_checkin')?['Length']), outputs('Write_byte_count')), startsWith(body('Read_before_checkin')?['UIVersionLabel'], '0.'), equals(body('Read_before_checkin')?['CheckOutType'], 0), equals(body('Read_before_checkin')?['CheckedOutByUser']?['Id'], body('Read_worker')?['Id']), equals(body('Read_before_checkin')?['ListItemAllFields']?['AuthorId'], body('Read_worker')?['Id']), equals(body('Read_before_checkin')?['ListItemAllFields']?['EditorId'], body('Read_worker')?['Id']), equals(body('Read_before_checkin')?['ListItemAllFields']?['KMACreated'], true), equals(body('Read_before_checkin')?['ListItemAllFields']?['KMADocumentId'], toLower(body('Parse_write')?['documentId'])), equals(body('Read_before_checkin')?['ListItemAllFields']?['KMAIntent'], body('Parse_write')?['intent']), not(empty(body('Read_before_checkin')?['ETag'])))"
+           },
+           "schema": {
+            "type": "object",
+            "properties": {
+             "valid": {
+              "type": "boolean",
+              "enum": [
+               true
+              ]
+             }
+            },
+            "required": [
+             "valid"
+            ]
+           }
+          },
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs"
+            ]
+           }
+          }
+         },
+         "Check_in_write": {
+          "runAfter": {
+           "Assert_before_checkin": [
+            "Succeeded"
+           ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+           "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "HttpRequest",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+           },
+           "parameters": {
+            "dataset": "@outputs('Site')",
+            "parameters/method": "POST",
+            "parameters/uri": "@concat(outputs('Written_endpoint'), '/CheckIn(comment=', decodeUriComponent('%27'), 'KMA%20draft%20write', decodeUriComponent('%27'), ',checkintype=0)')",
+            "parameters/headers": {
+             "Accept": "application/json;odata=nometadata",
+             "If-Match": "@body('Read_before_checkin')?['ETag']"
+            }
+           },
+           "authentication": "@parameters('$authentication')",
+           "retryPolicy": {
+            "type": "none"
+           }
+          },
+          "description": "Check in only the acquired worker checkout as a minor draft; never publish, approve, or discard another checkout.",
+          "runtimeConfiguration": {
+           "secureData": {
+            "properties": [
+             "inputs",
+             "outputs"
+            ]
+           }
+          }
+         }
+        },
+        "runAfter": {
+         "Written_endpoint": [
+          "Succeeded"
+         ]
+        },
+        "else": {
+         "actions": {}
+        },
+        "expression": "@not(variables('WriteAlreadyComplete'))",
+        "type": "If",
+        "description": "A replay only verifies the existing result; it must not write metadata, check out, or check in again."
+       },
+       "Read_written_document": {
+        "runAfter": {
+         "If_commit_write": [
+          "Succeeded"
+         ]
+        },
+        "type": "OpenApiConnection",
+        "inputs": {
+         "host": {
+          "connectionName": "shared_sharepointonline",
+          "operationId": "HttpRequest",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+         },
+         "parameters": {
+          "dataset": "@outputs('Site')",
+          "parameters/method": "GET",
+          "parameters/uri": "@concat(outputs('Written_endpoint'), outputs('Write_metadata_suffix'))",
+          "parameters/headers": {
+           "Accept": "application/json;odata=nometadata"
+          }
+         },
+         "authentication": "@parameters('$authentication')",
+         "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs",
+           "outputs"
+          ]
+         }
+        }
+       },
+       "Assert_written_document": {
+        "runAfter": {
+         "Read_written_document": [
+          "Succeeded"
+         ]
+        },
+        "type": "ParseJson",
+        "inputs": {
+         "content": {
+          "valid": "@and(equals(toLower(body('Read_written_document')?['UniqueId']), toLower(variables('WriteFileId'))), equals(body('Read_written_document')?['ServerRelativeUrl'], variables('WritePath')), equals(int(body('Read_written_document')?['Length']), outputs('Write_byte_count')), startsWith(body('Read_written_document')?['UIVersionLabel'], '0.'), equals(body('Read_written_document')?['Level'], 2), equals(body('Read_written_document')?['CheckOutType'], 2), equals(body('Read_written_document')?['ListItemAllFields']?['AuthorId'], body('Read_worker')?['Id']), equals(body('Read_written_document')?['ListItemAllFields']?['EditorId'], body('Read_worker')?['Id']), equals(body('Read_written_document')?['ListItemAllFields']?['KMACreated'], true), equals(body('Read_written_document')?['ListItemAllFields']?['KMADocumentId'], toLower(body('Parse_write')?['documentId'])), equals(body('Read_written_document')?['ListItemAllFields']?['KMAIntent'], body('Parse_write')?['intent']), not(empty(body('Read_written_document')?['ETag'])))"
+         },
+         "schema": {
+          "type": "object",
+          "properties": {
+           "valid": {
+            "type": "boolean",
+            "enum": [
+             true
+            ]
+           }
+          },
+          "required": [
+           "valid"
+          ]
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "Read_written_content": {
+        "runAfter": {
+         "Assert_written_document": [
+          "Succeeded"
+         ]
+        },
+        "type": "OpenApiConnection",
+        "inputs": {
+         "host": {
+          "connectionName": "shared_sharepointonline",
+          "operationId": "HttpRequest",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+         },
+         "parameters": {
+          "dataset": "@outputs('Site')",
+          "parameters/method": "GET",
+          "parameters/uri": "@concat(outputs('Written_endpoint'), '/$value')",
+          "parameters/headers": {
+           "Accept": "application/octet-stream",
+           "If-Match": "@body('Read_written_document')?['ETag']"
+          }
+         },
+         "authentication": "@parameters('$authentication')",
+         "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs",
+           "outputs"
+          ]
+         }
+        }
+       },
+       "Parse_written_content": {
+        "runAfter": {
+         "Read_written_content": [
+          "Succeeded"
+         ]
+        },
+        "type": "ParseJson",
+        "inputs": {
+         "content": "@body('Read_written_content')",
+         "schema": {
+          "type": "object",
+          "properties": {
+           "$content-type": {
+            "type": "string",
+            "minLength": 1
+           },
+           "$content": {
+            "type": "string",
+            "minLength": 4,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+           }
+          },
+          "required": [
+           "$content-type",
+           "$content"
+          ]
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "Assert_written_bytes": {
+        "runAfter": {
+         "Parse_written_content": [
+          "Succeeded"
+         ]
+        },
+        "type": "ParseJson",
+        "inputs": {
+         "content": {
+          "valid": "@equals(body('Parse_written_content')?['$content'], body('Parse_write')?['content']?['$content'])"
+         },
+         "schema": {
+          "type": "object",
+          "properties": {
+           "valid": {
+            "type": "boolean",
+            "enum": [
+             true
+            ]
+           }
+          },
+          "required": [
+           "valid"
+          ]
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "Read_written_document_again": {
+        "runAfter": {
+         "Assert_written_bytes": [
+          "Succeeded"
+         ]
+        },
+        "type": "OpenApiConnection",
+        "inputs": {
+         "host": {
+          "connectionName": "shared_sharepointonline",
+          "operationId": "HttpRequest",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+         },
+         "parameters": {
+          "dataset": "@outputs('Site')",
+          "parameters/method": "GET",
+          "parameters/uri": "@concat(outputs('Written_endpoint'), outputs('Write_metadata_suffix'))",
+          "parameters/headers": {
+           "Accept": "application/json;odata=nometadata"
+          }
+         },
+         "authentication": "@parameters('$authentication')",
+         "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs",
+           "outputs"
+          ]
+         }
+        }
+       },
+       "Assert_written_unchanged": {
+        "runAfter": {
+         "Read_written_document_again": [
+          "Succeeded"
+         ]
+        },
+        "type": "ParseJson",
+        "inputs": {
+         "content": {
+          "valid": "@and(equals(body('Read_written_document_again')?['UniqueId'], body('Read_written_document')?['UniqueId']), equals(body('Read_written_document_again')?['ETag'], body('Read_written_document')?['ETag']), equals(body('Read_written_document_again')?['ServerRelativeUrl'], body('Read_written_document')?['ServerRelativeUrl']), equals(body('Read_written_document_again')?['Length'], body('Read_written_document')?['Length']), equals(body('Read_written_document_again')?['UIVersionLabel'], body('Read_written_document')?['UIVersionLabel']), equals(body('Read_written_document_again')?['Level'], 2), equals(body('Read_written_document_again')?['CheckOutType'], 2), equals(body('Read_written_document_again')?['TimeLastModified'], body('Read_written_document')?['TimeLastModified']), equals(body('Read_written_document_again')?['ListItemAllFields'], body('Read_written_document')?['ListItemAllFields']))"
+         },
+         "schema": {
+          "type": "object",
+          "properties": {
+           "valid": {
+            "type": "boolean",
+            "enum": [
+             true
+            ]
+           }
+          },
+          "required": [
+           "valid"
+          ]
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "Read_write_library_again": {
+        "runAfter": {
+         "Assert_written_unchanged": [
+          "Succeeded"
+         ]
+        },
+        "type": "OpenApiConnection",
+        "inputs": {
+         "host": {
+          "connectionName": "shared_sharepointonline",
+          "operationId": "HttpRequest",
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+         },
+         "parameters": {
+          "dataset": "@outputs('Site')",
+          "parameters/method": "GET",
+          "parameters/uri": "@concat(outputs('Library_endpoint'), '?$select=Id,EnableVersioning,EnableMinorVersions,DraftVersionVisibility,ForceCheckout')",
+          "parameters/headers": {
+           "Accept": "application/json;odata=nometadata"
+          }
+         },
+         "authentication": "@parameters('$authentication')",
+         "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs",
+           "outputs"
+          ]
+         }
+        }
+       },
+       "Assert_write_policy_unchanged": {
+        "runAfter": {
+         "Read_write_library_again": [
+          "Succeeded"
+         ]
+        },
+        "type": "ParseJson",
+        "inputs": {
+         "content": {
+          "valid": "@and(equals(toLower(body('Read_write_library_again')?['Id']), toLower(outputs('Resolved')?['libraryId'])), equals(body('Read_write_library_again')?['EnableVersioning'], true), equals(body('Read_write_library_again')?['EnableMinorVersions'], true), equals(body('Read_write_library_again')?['DraftVersionVisibility'], body('Read_library')?['DraftVersionVisibility']), equals(body('Read_write_library_again')?['ForceCheckout'], body('Read_library')?['ForceCheckout']))"
+         },
+         "schema": {
+          "type": "object",
+          "properties": {
+           "valid": {
+            "type": "boolean",
+            "enum": [
+             true
+            ]
+           }
+          },
+          "required": [
+           "valid"
+          ]
+         }
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       },
+       "Written_document": {
+        "runAfter": {
+         "Assert_write_policy_unchanged": [
+          "Succeeded"
+         ]
+        },
+        "type": "Compose",
+        "inputs": {
+         "siteUrl": "@outputs('Site')",
+         "fileId": "@body('Read_written_document_again')?['UniqueId']",
+         "itemId": "@body('Read_written_document_again')?['ListItemAllFields']?['Id']",
+         "serverRelativePath": "@body('Read_written_document_again')?['ServerRelativeUrl']",
+         "eTag": "@body('Read_written_document_again')?['ETag']",
+         "length": "@body('Read_written_document_again')?['Length']",
+         "version": "@body('Read_written_document_again')?['UIVersionLabel']",
+         "level": "@body('Read_written_document_again')?['Level']",
+         "checkOutType": "@body('Read_written_document_again')?['CheckOutType']",
+         "modified": "@body('Read_written_document_again')?['TimeLastModified']",
+         "kmaCreated": "@body('Read_written_document_again')?['ListItemAllFields']?['KMACreated']",
+         "documentId": "@body('Read_written_document_again')?['ListItemAllFields']?['KMADocumentId']",
+         "intent": "@body('Read_written_document_again')?['ListItemAllFields']?['KMAIntent']",
+         "canUpdate": true,
+         "replayed": "@variables('WriteAlreadyComplete')"
+        },
+        "runtimeConfiguration": {
+         "secureData": {
+          "properties": [
+           "inputs"
+          ]
+         }
+        }
+       }
+      },
+      "runAfter": {
+       "Dispatch_operation": [
+        "Succeeded"
+       ]
+      },
+      "else": {
+       "actions": {}
+      },
+      "expression": "@contains(createArray('Create', 'Update'), body('Parse_request')?['operation'])",
+      "type": "If",
+      "description": "Create and Update share guarded metadata, minor check-in, and readback; Discover and Download skip all mutation steps."
+     },
+     "Final_destination_error": {
+      "runAfter": {
+       "If_finish_write": [
+        "Succeeded"
+       ]
+      },
+      "type": "SetVariable",
+      "inputs": {
+       "name": "ErrorCode",
+       "value": "DestinationChanged"
+      }
+     },
+     "Read_folder_again": {
+      "runAfter": {
+       "Final_destination_error": [
+        "Succeeded"
+       ]
+      },
+      "type": "OpenApiConnection",
+      "inputs": {
+       "host": {
+        "connectionName": "shared_sharepointonline",
+        "operationId": "HttpRequest",
+        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+       },
+       "parameters": {
+        "dataset": "@outputs('Site')",
+        "parameters/method": "GET",
+        "parameters/uri": "@outputs('Folder_endpoint')",
+        "parameters/headers": {
+         "Accept": "application/json;odata=nometadata"
+        }
+       },
+       "authentication": "@parameters('$authentication')",
+       "retryPolicy": {
+        "type": "fixed",
+        "count": 2,
+        "interval": "PT5S"
+       }
+      },
+      "description": "Detect a destination move or replacement during paging or download before returning a successful result.",
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs",
+         "outputs"
+        ]
+       }
+      }
+     },
+     "Assert_unchanged_destination": {
+      "runAfter": {
+       "Read_folder_again": [
+        "Succeeded"
+       ]
+      },
+      "type": "ParseJson",
+      "inputs": {
+       "content": {
+        "valid": "@and(equals(toLower(body('Read_folder_again')?['UniqueId']), toLower(outputs('Resolved')?['folderId'])), equals(body('Read_folder_again')?['ServerRelativeUrl'], outputs('Resolved')?['folderServerRelativePath']))"
+       },
+       "schema": {
+        "type": "object",
+        "properties": {
+         "valid": {
+          "type": "boolean",
+          "enum": [
+           true
+          ]
+         }
+        },
+        "required": [
+         "valid"
+        ]
+       }
+      },
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     }
+    },
+    "runAfter": {
+     "Initialize_write_replay": [
+      "Succeeded"
+     ]
+    },
+    "type": "Scope",
+    "description": "The trusted parent supplies captured job configuration; do not reread an editable plan or current FCS here."
+   },
+   "If_operation_succeeded": {
+    "actions": {
+     "Result": {
+      "runAfter": {},
+      "type": "Compose",
+      "inputs": {
+       "schemaVersion": 1,
+       "operation": "@body('Parse_request')?['operation']",
+       "discoveryComplete": "@equals(body('Parse_request')?['operation'], 'Discover')",
+       "documents": "@variables('Documents')",
+       "document": "@if(equals(body('Parse_request')?['operation'], 'Discover'), json('null'), if(equals(body('Parse_request')?['operation'], 'Download'), outputs('Downloaded_document'), outputs('Written_document')))"
+      },
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     },
+     "Respond": {
+      "runAfter": {
+       "Result": [
+        "Succeeded"
+       ]
+      },
+      "type": "Response",
+      "kind": "PowerApp",
+      "inputs": {
+       "statusCode": 200,
+       "body": {
+        "result": "@string(outputs('Result'))"
+       },
+       "schema": {
+        "type": "object",
+        "properties": {
+         "result": {
+          "type": "string",
+          "title": "Result",
+          "x-ms-content-hint": "TEXT"
+         }
+        },
+        "required": [
+         "result"
+        ]
+       }
+      },
+      "runtimeConfiguration": {
+       "secureData": {
+        "properties": [
+         "inputs"
+        ]
+       }
+      }
+     }
+    },
+    "runAfter": {
+     "SharePoint_operation": [
+      "Succeeded",
+      "Failed",
+      "TimedOut",
+      "Skipped"
+     ]
+    },
+    "else": {
+     "actions": {
+      "Failed_requests": {
+       "runAfter": {},
+       "type": "Query",
+       "inputs": {
+        "from": "@createArray(actions('Read_library')?['outputs'], actions('Read_folder')?['outputs'], actions('Read_worker')?['outputs'], actions('List_page')?['outputs'], actions('Read_document')?['outputs'], actions('Download_content')?['outputs'], actions('Read_document_again')?['outputs'], actions('Find_created_document')?['outputs'], actions('Create_file')?['outputs'], actions('Read_created_file')?['outputs'], actions('Check_out_created')?['outputs'], actions('Read_locked_create')?['outputs'], actions('Read_update_file')?['outputs'], actions('Check_out_update')?['outputs'], actions('Read_locked_update')?['outputs'], actions('Update_content')?['outputs'], actions('Read_write_item')?['outputs'], actions('Write_metadata')?['outputs'], actions('Read_before_checkin')?['outputs'], actions('Check_in_write')?['outputs'], actions('Read_written_document')?['outputs'], actions('Read_written_content')?['outputs'], actions('Read_written_document_again')?['outputs'], actions('Read_write_library_again')?['outputs'], actions('Read_folder_again')?['outputs'])",
+        "where": "@contains(createArray(401, 403, 404, 409, 412, 423, 429), item()?['statusCode'])"
+       },
+       "runtimeConfiguration": {
+        "secureData": {
+         "properties": [
+          "inputs",
+          "outputs"
+         ]
+        }
+       }
+      },
+      "Provider_status": {
+       "runAfter": {
+        "Failed_requests": [
+         "Succeeded"
+        ]
+       },
+       "type": "Compose",
+       "inputs": "@if(empty(body('Failed_requests')), 0, first(body('Failed_requests'))?['statusCode'])",
+       "runtimeConfiguration": {
+        "secureData": {
+         "properties": [
+          "inputs"
+         ]
+        }
+       }
+      },
+      "Fail_operation": {
+       "runAfter": {
+        "Provider_status": [
+         "Succeeded"
+        ]
+       },
+       "type": "Terminate",
+       "inputs": {
+        "runStatus": "Failed",
+        "runError": {
+         "code": "@if(contains(createArray(401, 403), outputs('Provider_status')), 'AccessDenied', if(equals(outputs('Provider_status'), 404), 'NotFound', if(equals(outputs('Provider_status'), 429), 'Throttled', if(equals(outputs('Provider_status'), 412), 'DocumentChanged', if(equals(outputs('Provider_status'), 409), 'DocumentConflict', if(equals(outputs('Provider_status'), 423), 'DocumentLocked', variables('ErrorCode')))))))",
+         "message": "@concat('SharePoint operation failed at ', variables('ErrorCode'), '. Inspect connector/action errors in flow run ', workflow()?['run']?['name'], '. Write file ID: ', variables('WriteFileId'), '. A write may be partial or its outcome uncertain; inspect the document and any checkout before retrying. Do not treat this failure as no match, create a replacement, or retry Create with a new document ID.')"
+        }
+       }
+      }
+     }
+    },
+    "expression": "@equals(actions('SharePoint_operation')?['status'], 'Succeeded')",
+    "type": "If",
+    "description": "Only verified success returns a result; failed or uncertain writes require inspection, never automatic replacement creation."
+   }
+  },
+  "description": "Child flow for intent-metadata discovery, exact baseline download, and guarded draft creation or update through the bound SharePoint connection."
+ },
+ "connectionReferences": {
+  "shared_sharepointonline": {
+   "connectionReferenceLogicalName": "msdyn_microsoftsharepointcustomerserviceknowledgeharvest",
+   "source": "Embedded",
+   "id": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+   "displayName": "SharePoint",
+   "iconUri": "https://static.powerapps.com/resource/ppcr/2026-11-05/1.2.3961.20/sharepointonline/icon.png",
+   "brandColor": "",
+   "tier": "Standard",
+   "apiName": "sharepointonline",
+   "isProcessSimpleApiReferenceConversionAlreadyDone": false
+  }
+ }
+}

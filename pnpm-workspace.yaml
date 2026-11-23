@@ -1,0 +1,12 @@
+packages:
+  - shared
+  - server
+  - web
+
+# pnpm 10 only runs install scripts for packages listed here.
+# better-sqlite3: native SQLite. keytar + msal-node-extensions: OS keychain for the MSAL token cache.
+onlyBuiltDependencies:
+  - '@azure/msal-node-extensions'
+  - better-sqlite3
+  - esbuild
+  - keytar
