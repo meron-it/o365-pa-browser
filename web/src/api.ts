@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from 'react';
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { AuthStatus, AzAccountOption, Cached, Environment, Tenant, TenantInput } from '@pab/shared';
+import { useMemo, useSyncExternalStore } from 'react';
+import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import type { AuthStatus, AzAccountOption, Cached, Environment, FlowSummary, Tenant, TenantInput } from '@pab/shared';
 import { cacheKey } from '@pab/shared';
 
 export class ApiError extends Error {
@@ -78,6 +78,44 @@ export const useAuthStatus = (tenantId: string | undefined) =>
 
 export const useEnvironments = (tenantId: string | undefined) =>
   useCached<Environment[]>(tenantId ? cacheKey.environments(tenantId) : null, tenantId ? `/api/tenants/${tenantId}/environments` : null);
+
+export interface EnvFlows {
+  env: Environment;
+  cached: Cached<FlowSummary[]> | undefined;
+  /** First load for this environment, nothing cached yet */
+  loading: boolean;
+}
+
+/** Flows of every environment in the tenant. Each environment is its own cached query, so they fill in independently. */
+export function useFlows(tenantId: string | undefined) {
+  const envQuery = useEnvironments(tenantId);
+  const envs = useMemo(() => envQuery.data?.data ?? [], [envQuery.data]);
+  // combine's result is structurally shared, so this array only changes when some environment's data does
+  const cached = useQueries({
+    queries: envs.map((e) => {
+      const url = `/api/tenants/${tenantId}/environments/${e.id}/flows`;
+      return {
+        queryKey: ['cached', cacheKey.flows(tenantId!, e.id)],
+        queryFn: () => api<Cached<FlowSummary[]>>(url),
+        meta: { url },
+        staleTime: Infinity,
+      };
+    }),
+    combine: (results) => results.map((r) => r.data),
+  });
+  const perEnv = useMemo<EnvFlows[]>(
+    () => envs.map((env, i) => ({ env, cached: cached[i], loading: !cached[i]?.data && !cached[i]?.error })),
+    [envs, cached],
+  );
+  const flows = useMemo(() => perEnv.flatMap((p) => p.cached?.data ?? []), [perEnv]);
+  return {
+    envsLoading: !envQuery.data?.data && !envQuery.data?.error,
+    envsError: envQuery.data?.error ?? null,
+    envs,
+    perEnv,
+    flows,
+  };
+}
 
 export const useAzAccounts = (enabled: boolean) =>
   useQuery({ queryKey: ['az-accounts'], queryFn: () => api<AzAccountOption[]>('/api/az/accounts'), enabled, staleTime: 60_000 });

@@ -1,0 +1,94 @@
+// Search and filter state for the flow list.
+// The URL is the source of truth (so links and back/forward work), mirrored to localStorage per tenant:
+// coming back to the list without parameters restores the last search. That's the "portal forgets my
+// search" fix.
+import { useCallback, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
+
+export type SortKey = 'name' | 'env' | 'state' | 'trigger' | 'modified' | 'owner';
+export type Owner = 'all' | 'mine' | 'shared';
+
+export interface FlowFilters {
+  q: string;
+  env: string[];
+  state: string[];
+  trigger: string[];
+  connector: string[];
+  owner: Owner;
+  /** modified within N days ('' = any) */
+  modified: string;
+  sort: SortKey;
+  dir: 'asc' | 'desc';
+}
+
+export const DEFAULT_FILTERS: FlowFilters = {
+  q: '', env: [], state: [], trigger: [], connector: [], owner: 'all', modified: '', sort: 'modified', dir: 'desc',
+};
+
+const LIST_KEYS = ['env', 'state', 'trigger', 'connector'] as const;
+const SORT_KEYS: SortKey[] = ['name', 'env', 'state', 'trigger', 'modified', 'owner'];
+
+export function parseFilters(p: URLSearchParams): FlowFilters {
+  const list = (k: string) => p.getAll(k).filter(Boolean);
+  const sort = p.get('sort') as SortKey;
+  const owner = p.get('owner') as Owner;
+  return {
+    q: p.get('q') ?? '',
+    env: list('env'),
+    state: list('state'),
+    trigger: list('trigger'),
+    connector: list('connector'),
+    owner: owner === 'mine' || owner === 'shared' ? owner : 'all',
+    modified: /^\d+$/.test(p.get('modified') ?? '') ? p.get('modified')! : '',
+    sort: SORT_KEYS.includes(sort) ? sort : DEFAULT_FILTERS.sort,
+    dir: p.get('dir') === 'asc' ? 'asc' : p.get('dir') === 'desc' ? 'desc' : DEFAULT_FILTERS.dir,
+  };
+}
+
+/** Only non-default values go into the URL, to keep it short. */
+export function serializeFilters(f: FlowFilters): URLSearchParams {
+  const p = new URLSearchParams();
+  if (f.q) p.set('q', f.q);
+  for (const k of LIST_KEYS) for (const v of f[k]) p.append(k, v);
+  if (f.owner !== 'all') p.set('owner', f.owner);
+  if (f.modified) p.set('modified', f.modified);
+  if (f.sort !== DEFAULT_FILTERS.sort) p.set('sort', f.sort);
+  if (f.dir !== DEFAULT_FILTERS.dir) p.set('dir', f.dir);
+  return p;
+}
+
+export const activeFilterCount = (f: FlowFilters) =>
+  f.env.length + f.state.length + f.trigger.length + f.connector.length + (f.owner !== 'all' ? 1 : 0) + (f.modified ? 1 : 0);
+
+const storageKey = (tenantId: string) => `pab:flowFilters:${tenantId}`;
+const store = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* unavailable */ } },
+};
+
+export function useFlowFilters(tenantId: string) {
+  const [params, setParams] = useSearchParams();
+
+  // Landing on the list without parameters: restore what was there last time for this tenant.
+  useEffect(() => {
+    if (params.toString()) return;
+    const saved = store.get(storageKey(tenantId));
+    if (saved) setParams(new URLSearchParams(saved), { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantId]);
+
+  const filters = useMemo(() => parseFilters(params), [params]);
+
+  const update = useCallback(
+    (patch: Partial<FlowFilters>) => {
+      const next = serializeFilters({ ...parseFilters(params), ...patch });
+      store.set(storageKey(tenantId), next.toString());
+      setParams(next, { replace: true });
+    },
+    [params, setParams, tenantId],
+  );
+
+  const clear = useCallback(() => update({ ...DEFAULT_FILTERS, q: filters.q, sort: filters.sort, dir: filters.dir }), [update, filters]);
+
+  return { filters, update, clear };
+}

@@ -15,9 +15,21 @@ export const lastTenant = {
   set: (id: string) => { try { localStorage.setItem(LAST_TENANT, id); } catch { /* storage unavailable */ } },
 };
 
+// Portal deep links. Not all verified yet (Phase 0 #10): they open in whichever account the browser
+// is signed in with, so the UI shows the tenant's expected user next to them.
+const PA = 'https://make.powerautomate.com/environments';
 export const portal = {
-  environmentFlows: (envId: string) => `https://make.powerautomate.com/environments/${envId}/flows`,
+  environmentFlows: (envId: string) => `${PA}/${envId}/flows`,
+  flowDetails: (envId: string, flowId: string) => `${PA}/${envId}/flows/${flowId}/details`,
+  // The designer (v3) opened through the preferred solution, as the portal itself does
+  flowEdit: (envId: string, flowId: string) => `${PA}/${envId}/solutions/~preferred/flows/${flowId}?v3=true`,
+  flowRuns: (envId: string, flowId: string) => `${PA}/${envId}/flows/${flowId}/runs`,
 };
+
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
 
 /** Single app-wide Fluent toaster. */
 export const TOASTER_ID = 'app-toaster';

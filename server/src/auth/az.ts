@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { AzAccountOption, Tenant } from '@pab/shared';
-import { type AccessToken, type TokenProvider, AuthRequiredError, accountFromJwt } from './types.ts';
+import { type AccessToken, type TokenProvider, AuthRequiredError, identityFromJwt } from './types.ts';
 
 const run = promisify(execFile);
 
@@ -35,7 +35,7 @@ export class AzTokenProvider implements TokenProvider {
       const out = JSON.parse(stdout) as { accessToken: string; expires_on: number; tenant: string };
       if (out.tenant && out.tenant !== tenant.id)
         throw new AuthRequiredError(`az returned a token for tenant ${out.tenant}, expected ${tenant.id}. Check the subscription setting.`, 'az-login', azLoginCommand(tenant));
-      const tok: AccessToken = { token: out.accessToken, expiresOn: out.expires_on * 1000, account: accountFromJwt(out.accessToken) };
+      const tok: AccessToken = { token: out.accessToken, expiresOn: out.expires_on * 1000, ...identityFromJwt(out.accessToken) };
       this.cache.set(key, tok);
       return tok;
     } catch (e) {

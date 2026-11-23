@@ -21,4 +21,5 @@ export const config = {
 /** Seconds. Phase 2 adds flows; runs are capped at 5 min by design. */
 export const TTL = {
   environments: 24 * 60 * 60,
+  flows: 30 * 60,
 };

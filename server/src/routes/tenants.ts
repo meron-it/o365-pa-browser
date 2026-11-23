@@ -6,6 +6,7 @@ import { listAzAccounts } from '../auth/az.ts';
 import { cacheKey } from '../cache.ts';
 import { TTL } from '../config.ts';
 import { fetchEnvironments } from '../pa/environments.ts';
+import { fetchFlows } from '../pa/flows.ts';
 import { tenantInput, tenantPatch } from '../tenants.ts';
 
 function badRequest(reply: FastifyReply, e: unknown) {
@@ -18,11 +19,11 @@ function badRequest(reply: FastifyReply, e: unknown) {
 export function registerTenantRoutes(app: FastifyInstance, ctx: Ctx) {
   const { tenants, auth, cache, client, bus } = ctx;
   const notFound = (reply: FastifyReply) => reply.code(404).send({ error: 'Unknown tenant', code: 'NOT_FOUND' });
-  type Req<Q> = FastifyRequest<{ Params: { id: string }; Querystring: Q }>;
-  /** Resolves :id to a tenant, or answers 404. */
-  const withTenant = <Q = unknown>(fn: (t: Tenant, req: Req<Q>, reply: FastifyReply) => unknown) =>
-    async (req: Req<Q>, reply: FastifyReply) => {
-      const t = tenants.get(req.params.id);
+  type Req<Q, P> = FastifyRequest<{ Params: { id: string } & P; Querystring: Q }>;
+  /** Resolves :id to a tenant, or answers 404. Q = querystring, P = extra route params. */
+  const withTenant = <Q = unknown, P extends Record<string, string> = Record<never, string>>(fn: (t: Tenant, req: Req<Q, P>, reply: FastifyReply) => unknown) =>
+    async (req: Req<Q, P>, reply: FastifyReply) => {
+      const t = tenants.get((req.params as { id: string }).id);
       return t ? fn(t, req, reply) : notFound(reply);
     };
 
@@ -82,6 +83,19 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: Ctx) {
       force: req.query.refresh === '1',
       fetch: () => fetchEnvironments(client, t),
     })));
+
+  // One request per environment, so environments fill in independently and refresh on their own.
+  app.get('/api/tenants/:id/environments/:envId/flows', withTenant<{ refresh?: string }, { envId: string }>((t, req, reply) => {
+    const { envId } = req.params;
+    if (!/^[A-Za-z0-9-]+$/.test(envId)) return reply.code(400).send({ error: 'Invalid environment id' });
+    return cache.get({
+      key: cacheKey.flows(t.id, envId),
+      tenantId: t.id,
+      ttl: TTL.flows,
+      force: req.query.refresh === '1',
+      fetch: () => fetchFlows(client, auth, t, envId),
+    });
+  }));
 
   app.get<{ Querystring: { configDir?: string } }>('/api/az/accounts', async (req, reply) => {
     try {

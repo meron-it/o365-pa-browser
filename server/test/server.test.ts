@@ -9,6 +9,7 @@ import { openDb } from '../src/db.ts';
 import { EventBus } from '../src/events.ts';
 import { PaClient } from '../src/pa/client.ts';
 import { mapEnvironment } from '../src/pa/environments.ts';
+import { fetchFlows, mapFlow } from '../src/pa/flows.ts';
 
 const TENANT = '7198160c-1fdf-4552-a825-9f2ddab1ee96';
 const TOKEN = 'x'.repeat(43);
@@ -181,5 +182,39 @@ describe('parseAzError', () => {
 describe('mapEnvironment', () => {
   it('maps the Flow API shape', () => {
     expect(mapEnvironment({ name: 'e1', properties: { displayName: 'E1', environmentSku: 'Sandbox' } })).toMatchObject({ id: 'e1', name: 'E1', sku: 'Sandbox', isDefault: false, dataverseUrl: null });
+  });
+});
+
+describe('flows', () => {
+  const ME = 'aaaa-me';
+  const raw = (id: string, owner: string, extra: object = {}) => ({
+    name: id,
+    properties: {
+      displayName: `Flow ${id}`, state: 'Started', flowSuspensionReason: 'None', owningUser: { azureActiveDirectoryObjectId: owner },
+      definitionSummary: {
+        triggers: [{ type: 'OpenApiConnection', kind: 'Http', api: { name: 'shared_sharepointonline', properties: { displayName: 'SharePoint' } } }],
+        actions: [{ type: 'OpenApiConnection', api: { name: 'shared_office365' } }, { type: 'OpenApiConnection', api: { name: 'shared_sharepointonline' } }],
+      },
+      ...extra,
+    },
+  });
+
+  it('maps trigger, connectors and suspension', () => {
+    const f = mapFlow(raw('f1', 'other', { flowSuspensionReason: 'LicenseLost' }) as never, 'env', { myOid: ME, inPersonal: false });
+    expect(f).toMatchObject({ id: 'f1', name: 'Flow f1', trigger: 'OpenApiConnection/Http', triggerConnector: 'SharePoint', suspensionReason: 'LicenseLost', mine: false });
+    expect(f.connectors.map((c) => c.displayName)).toEqual(['office365', 'SharePoint']);
+  });
+
+  it('merges personal and team lists by id and marks ownership', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      const personal = decodeURIComponent(url).includes("search('personal')");
+      const value = personal ? [raw('p1', ME)] : [raw('p1', ME), raw('t1', ME.toUpperCase()), raw('t2', 'someone-else')];
+      return new Response(JSON.stringify({ value }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const auth = fakeAuth();
+    const getToken = auth.getToken;
+    auth.getToken = async (...a) => ({ ...(await getToken(...a)), oid: ME });
+    const flows = await fetchFlows(new PaClient(auth, fetchImpl), auth, { id: TENANT } as Tenant, 'env');
+    expect(flows.map((f) => [f.id, f.mine])).toEqual([['p1', true], ['t1', true], ['t2', false]]);
   });
 });

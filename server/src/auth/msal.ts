@@ -9,7 +9,7 @@ import {
 import { DataProtectionScope, PersistenceCachePlugin, PersistenceCreator } from '@azure/msal-node-extensions';
 import open from 'open';
 import type { Tenant } from '@pab/shared';
-import { type AccessToken, type TokenProvider, AuthRequiredError, RESOURCES } from './types.ts';
+import { type AccessToken, type TokenProvider, AuthRequiredError, RESOURCES, identityFromJwt } from './types.ts';
 
 // The Flow/PowerApps resources are registered *with* a trailing slash, so the scope is "<resource>/.default"
 // = "https://service.flow.microsoft.com//.default" (double slash). That keeps the token's aud identical to
@@ -56,7 +56,12 @@ export class MsalTokenProvider implements TokenProvider {
     if (!account) throw new AuthRequiredError('Not signed in.', 'msal-interactive');
     try {
       const r = await app.acquireTokenSilent({ account, scopes: scopeFor(resource) });
-      return { token: r.accessToken, expiresOn: r.expiresOn?.getTime() ?? Date.now() + 30 * 60_000, account: r.account?.username };
+      return {
+        token: r.accessToken,
+        expiresOn: r.expiresOn?.getTime() ?? Date.now() + 30 * 60_000,
+        account: r.account?.username,
+        oid: identityFromJwt(r.accessToken).oid ?? r.account?.localAccountId ?? null,
+      };
     } catch (e) {
       if (e instanceof InteractionRequiredAuthError) throw new AuthRequiredError('Sign-in expired or consent is needed.', 'msal-interactive');
       throw e;

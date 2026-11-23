@@ -7,11 +7,12 @@ import { Header } from './components/Header.tsx';
 import { AuthBanner } from './components/AuthBanner.tsx';
 import { NoSession } from './components/NoSession.tsx';
 import { EnvironmentsPage } from './pages/Environments.tsx';
+import { FlowsPage } from './pages/Flows.tsx';
 import { TenantsPage } from './pages/Tenants.tsx';
 import { TOASTER_ID, lastTenant } from './util.ts';
 
 const useStyles = makeStyles({
-  main: { padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalXXL}`, maxWidth: '1400px', margin: '0 auto' },
+  main: { padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalXXL}`, maxWidth: '1600px', margin: '0 auto' },
   center: { display: 'flex', justifyContent: 'center', padding: '80px' },
 });
 
@@ -40,7 +41,8 @@ export function App() {
         <Route path="/" element={<Home />} />
         <Route path="/settings/tenants" element={<Shell><TenantsPage /></Shell>} />
         <Route path="/t/:tenantId/environments" element={<TenantShell><EnvironmentsPage /></TenantShell>} />
-        <Route path="/t/:tenantId" element={<Navigate to="environments" replace />} />
+        <Route path="/t/:tenantId/flows" element={<TenantShell><FlowsPage /></TenantShell>} />
+        <Route path="/t/:tenantId" element={<Navigate to="flows" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </>
@@ -54,7 +56,7 @@ function Home() {
   if (!tenants?.length) return <Navigate to="/settings/tenants" replace />;
   const last = lastTenant.get();
   const t = tenants.find((x) => x.id === last) ?? tenants[0]!;
-  return <Navigate to={`/t/${t.id}/environments`} replace />;
+  return <Navigate to={`/t/${t.id}/flows`} replace />;
 }
 
 function Shell({ children }: { children: React.ReactNode }) {

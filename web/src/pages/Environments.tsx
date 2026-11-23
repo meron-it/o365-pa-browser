@@ -1,12 +1,12 @@
-import { useState } from 'react';
 import {
   Badge, Button, Skeleton, SkeletonItem, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow,
   Text, Title3, Tooltip, makeStyles, tokens,
 } from '@fluentui/react-components';
-import { CheckmarkRegular, CopyRegular, DatabaseRegular, OpenRegular } from '@fluentui/react-icons';
+import { DatabaseRegular, OpenRegular } from '@fluentui/react-icons';
 import { useParams } from 'react-router-dom';
 import { useEnvironments } from '../api.ts';
 import { portal } from '../util.ts';
+import { CopyButton } from '../components/CopyButton.tsx';
 
 const useStyles = makeStyles({
   head: { display: 'flex', alignItems: 'baseline', gap: tokens.spacingHorizontalM, marginBottom: tokens.spacingVerticalM },
@@ -74,18 +74,5 @@ export function EnvironmentsPage() {
         </TableBody>
       </Table>
     </>
-  );
-}
-
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <Tooltip content={done ? 'Copied' : label} relationship="label">
-      <Button
-        appearance="subtle"
-        icon={done ? <CheckmarkRegular /> : <CopyRegular />}
-        onClick={async () => { await navigator.clipboard.writeText(value); setDone(true); setTimeout(() => setDone(false), 1500); }}
-      />
-    </Tooltip>
   );
 }

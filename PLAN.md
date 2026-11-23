@@ -117,7 +117,7 @@ Flows inside solutions sometimes don't appear in the Flow API list for non-owner
 - A flow can be in several solutions. Show all of them, and skip the system "Default" / "Common Data Services Default Solution" entries.
 
 ### 4.5 Portal links
-- Edit: `https://make.powerautomate.com/environments/{envId}/flows/{flowId}` (verify `/edit` vs `/details`).
+- Edit: `https://make.powerautomate.com/environments/{envId}/solutions/~preferred/flows/{flowId}?v3=true` (confirmed by the user; opens the new designer).
 - Run history: `https://make.powerautomate.com/environments/{envId}/flows/{flowId}/runs`.
 - Single run: `https://make.powerautomate.com/environments/{envId}/flows/{flowId}/runs/{runId}`.
 - Solution: `https://make.powerautomate.com/environments/{envId}/solutions/{solutionId}` (or the make.powerapps.com equivalent; verify which one opens the solution's object list directly).
@@ -370,10 +370,10 @@ A throwaway script per question, against one real tenant:
 - Correct portal deep-link formats, including a tenant parameter.
 - Save 5–10 real definitions that use SharePoint (old and new format, env var site, dynamic site, HTTP to SharePoint) as anonymised test fixtures.
 
-**Phase 1: Skeleton, auth, tenants (1–2 days)**
+**Phase 1: Skeleton, auth, tenants (1–2 days)** ✅ done
 Workspaces, Fastify, Vite, SQLite with migrations, MSAL interactive + device code with a persistent cache, tenant config screen, environment list.
 
-**Phase 2: Flow list with SWR cache (2–3 days)**
+**Phase 2: Flow list with SWR cache (2–3 days)** ✅ done
 Owned + shared merge, paging, throttling, cache layer, SSE, refresh indicator, virtualised table, search, filters persisted in the URL, portal links.
 
 **Phase 3: Projects, metadata and solutions (2–3 days)**

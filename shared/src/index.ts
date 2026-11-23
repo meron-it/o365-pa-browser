@@ -52,6 +52,37 @@ export interface Environment {
   createdTime?: string | null;
 }
 
+export type FlowState = 'Started' | 'Stopped' | 'Suspended' | string;
+
+export interface Connector {
+  /** API name, e.g. "shared_sharepointonline" */
+  name: string;
+  displayName: string;
+}
+
+/** One flow as shown in the list. Owned and shared-with-me are merged into one list. */
+export interface FlowSummary {
+  id: string;
+  envId: string;
+  name: string;
+  description?: string | null;
+  state: FlowState;
+  suspensionReason?: string | null;
+  createdTime?: string | null;
+  lastModifiedTime?: string | null;
+  /** e.g. "Recurrence", "Request/Button", "OpenApiConnectionWebhook" */
+  trigger: string;
+  /** Connector of the trigger, when it has one (e.g. SharePoint "when an item is created") */
+  triggerConnector?: string | null;
+  connectors: Connector[];
+  /** true when you created/own it; false when it's only shared with you */
+  mine: boolean;
+  /** Dataverse workflow id: set for flows stored in Dataverse (solution flows and newer flows) */
+  workflowEntityId?: string | null;
+  isManaged: boolean;
+  failureAlerts: boolean;
+}
+
 /** Every cached response comes wrapped like this (stale-while-revalidate). */
 export interface Cached<T> {
   data: T | null;
@@ -75,4 +106,5 @@ export interface ApiError {
 /** Server cache keys. The web app uses the same strings as TanStack Query keys so SSE events map 1:1. */
 export const cacheKey = {
   environments: (tenantId: string) => `environments:${tenantId}`,
+  flows: (tenantId: string, envId: string) => `flows:${tenantId}:${envId}`,
 };

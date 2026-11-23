@@ -1,16 +1,19 @@
-import { Button, Dropdown, Option, Text, Tooltip, makeStyles, tokens } from '@fluentui/react-components';
+import { Button, Dropdown, Option, Tab, TabList, Text, Tooltip, makeStyles, tokens } from '@fluentui/react-components';
 import { FlowRegular, LockClosedRegular, SettingsRegular } from '@fluentui/react-icons';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { Tenant } from '@pab/shared';
 import { useTenants } from '../api.ts';
 import { RefreshIndicator } from './RefreshIndicator.tsx';
 
+/** Fixed so sticky elements below it (table headers) know where to stick */
+export const HEADER_HEIGHT = '52px';
+
 const useStyles = makeStyles({
   bar: {
     display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalL,
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalXXL}`,
+    height: HEADER_HEIGHT, boxSizing: 'border-box', padding: `0 ${tokens.spacingHorizontalXXL}`,
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`, background: tokens.colorNeutralBackground2,
-    position: 'sticky', top: 0, zIndex: 10,
+    position: 'sticky', top: 0, zIndex: 10, '& *': { whiteSpace: 'nowrap' },
   },
   brand: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, fontWeight: tokens.fontWeightSemibold, cursor: 'pointer' },
   spacer: { flex: 1 },
@@ -21,6 +24,7 @@ export function Header({ tenant }: { tenant?: Tenant }) {
   const s = useStyles();
   const nav = useNavigate();
   const { data: tenants } = useTenants();
+  const section = useLocation().pathname.split('/')[3] ?? 'flows';
 
   return (
     <header className={s.bar}>
@@ -34,7 +38,7 @@ export function Header({ tenant }: { tenant?: Tenant }) {
           placeholder="Choose tenant"
           value={tenant?.label ?? ''}
           selectedOptions={tenant ? [tenant.id] : []}
-          onOptionSelect={(_, d) => d.optionValue && nav(`/t/${d.optionValue}/environments`)}
+          onOptionSelect={(_, d) => d.optionValue && nav(`/t/${d.optionValue}/${section}`)}
           style={{ minWidth: 220 }}
         >
           {tenants.map((t) => (
@@ -51,6 +55,12 @@ export function Header({ tenant }: { tenant?: Tenant }) {
         <Tooltip content="Read-only: rename, copy, create and on/off are disabled for this tenant" relationship="description">
           <Text size={200}><LockClosedRegular /> Read-only</Text>
         </Tooltip>
+      )}
+      {tenant && (
+        <TabList size="small" selectedValue={section} onTabSelect={(_, d) => nav(`/t/${tenant.id}/${d.value as string}`)}>
+          <Tab value="flows">Flows</Tab>
+          <Tab value="environments">Environments</Tab>
+        </TabList>
       )}
       <span className={s.spacer} />
       {tenant && <RefreshIndicator />}
