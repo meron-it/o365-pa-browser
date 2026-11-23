@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { AuthStatus, AzAccountOption, Cached, Environment, Tenant, TenantInput } from '@pab/shared';
 import { cacheKey } from '@pab/shared';
@@ -8,6 +9,13 @@ export class ApiError extends Error {
   }
 }
 
+// Set once any API call answers NO_SESSION (this browser has no session cookie). App shows a
+// dedicated screen instead of letting every component show its own error.
+let sessionLost = false;
+const sessionListeners = new Set<() => void>();
+export const useSessionLost = () =>
+  useSyncExternalStore((l) => { sessionListeners.add(l); return () => sessionListeners.delete(l); }, () => sessionLost);
+
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const res = await fetch(path, {
     method: init?.method ?? 'GET',
@@ -17,7 +25,13 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   });
   if (res.status === 204) return undefined as T;
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, json.error ?? res.statusText, json.code);
+  if (!res.ok) {
+    if (json.code === 'NO_SESSION' && !sessionLost) {
+      sessionLost = true;
+      sessionListeners.forEach((l) => l());
+    }
+    throw new ApiError(res.status, json.error ?? res.statusText, json.code);
+  }
   return json as T;
 }
 

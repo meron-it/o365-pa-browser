@@ -1,10 +1,11 @@
 import { useCallback, useEffect } from 'react';
 import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { Spinner, Toast, ToastBody, ToastTitle, Toaster, makeStyles, tokens, useToastController } from '@fluentui/react-components';
-import { useTenants } from './api.ts';
+import { useSessionLost, useTenants } from './api.ts';
 import { useServerEvents } from './events.ts';
 import { Header } from './components/Header.tsx';
 import { AuthBanner } from './components/AuthBanner.tsx';
+import { NoSession } from './components/NoSession.tsx';
 import { EnvironmentsPage } from './pages/Environments.tsx';
 import { TenantsPage } from './pages/Tenants.tsx';
 import { TOASTER_ID, lastTenant } from './util.ts';
@@ -29,6 +30,8 @@ export function App() {
     [dispatchToast],
   );
   useServerEvents(onFailure);
+  const sessionLost = useSessionLost();
+  if (sessionLost) return <NoSession />;
 
   return (
     <>

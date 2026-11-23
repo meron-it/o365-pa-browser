@@ -51,7 +51,7 @@ export async function buildApp(o: AppOptions): Promise<{ app: FastifyInstance; c
 
   registerSecurity(app, { token: o.sessionToken, port: o.port, extraOrigins: o.extraOrigins });
   registerEvents(app, bus);
-  app.get('/api/health', async () => ({ ok: true }));
+  app.get('/api/health', async () => ({ ok: true, dev: !o.serveWeb }));
   registerTenantRoutes(app, ctx);
 
   if (o.serveWeb && existsSync(WEB_DIST)) {

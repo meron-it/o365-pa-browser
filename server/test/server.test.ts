@@ -58,11 +58,18 @@ describe('security', () => {
     expect((await inject('GET', '/api/tenants', undefined, { origin: 'https://evil.example' })).statusCode).toBe(403);
     expect((await inject('GET', '/api/tenants', undefined, { origin: base })).statusCode).toBe(200);
   });
+  it('redirects localhost to 127.0.0.1 so the cookie host is always the same', async () => {
+    const { app } = await setup();
+    const r = await app.inject({ url: '/settings/tenants?x=1', headers: { host: `localhost:${PORT}` } });
+    expect(r.statusCode).toBe(302);
+    expect(r.headers.location).toBe(`http://127.0.0.1:${PORT}/settings/tenants?x=1`);
+  });
   it('launch URL sets the cookie and redirects; wrong token is refused', async () => {
     const { app } = await setup();
     const ok = await app.inject({ url: `/api/session?token=${TOKEN}`, headers: { host: `127.0.0.1:${PORT}` } });
     expect(ok.statusCode).toBe(302);
     expect(String(ok.headers['set-cookie'])).toContain('HttpOnly');
+    expect(String(ok.headers['set-cookie'])).toMatch(/Max-Age=34560000/); // survives browser restarts
     const bad = await app.inject({ url: `/api/session?token=${'y'.repeat(43)}`, headers: { host: `127.0.0.1:${PORT}` } });
     expect(bad.statusCode).toBe(401);
   });

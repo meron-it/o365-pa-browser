@@ -3,11 +3,14 @@
 // - Host header must be 127.0.0.1/localhost (blocks DNS rebinding)
 // - Origin, when present, must be our own origin (blocks other websites calling the API)
 // - API calls need a session cookie, set by opening the launch URL that carries the session token
+// - localhost is redirected to 127.0.0.1: cookies are per host, so one canonical host avoids "No session"
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 export const SESSION_COOKIE = 'pab_session';
+/** Browsers cap cookie lifetime at 400 days. The token itself only changes if the token file is deleted. */
+const COOKIE_MAX_AGE_S = 400 * 24 * 60 * 60;
 
 /** Stable across restarts so an open tab keeps working; delete the file to rotate. */
 export function loadSessionToken(path: string): string {
@@ -34,6 +37,8 @@ export function registerSecurity(app: FastifyInstance, opts: { token: string; po
   app.addHook('onRequest', async (req, reply) => {
     const host = req.headers.host ?? '';
     if (!hosts.has(host)) return reply.code(421).send({ error: 'Unexpected Host header' });
+    if (host === `localhost:${opts.port}` && req.method === 'GET')
+      return reply.redirect(`http://127.0.0.1:${opts.port}${req.url}`);
     const origin = req.headers.origin;
     if (origin && !origins.has(origin)) return reply.code(403).send({ error: 'Cross-origin request blocked' });
 
@@ -46,7 +51,7 @@ export function registerSecurity(app: FastifyInstance, opts: { token: string; po
   app.get('/api/session', async (req, reply) => {
     const t = (req.query as Record<string, string>).token ?? '';
     if (!safeEqual(t, opts.token)) return reply.code(401).send({ error: 'Invalid session token', code: 'NO_SESSION' });
-    reply.setCookie(SESSION_COOKIE, opts.token, { path: '/', httpOnly: true, sameSite: 'strict' });
+    reply.setCookie(SESSION_COOKIE, opts.token, { path: '/', httpOnly: true, sameSite: 'strict', maxAge: COOKIE_MAX_AGE_S });
     return reply.redirect('/');
   });
 }
