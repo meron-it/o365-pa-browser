@@ -107,4 +107,81 @@ export interface ApiError {
 export const cacheKey = {
   environments: (tenantId: string) => `environments:${tenantId}`,
   flows: (tenantId: string, envId: string) => `flows:${tenantId}:${envId}`,
+  solutions: (tenantId: string, envId: string) => `solutions:${tenantId}:${envId}`,
 };
+
+// ---- Solutions (Dataverse) ----
+
+export interface SolutionRef {
+  id: string;
+  name: string;
+  uniqueName: string;
+  isManaged: boolean;
+  /** Microsoft's own managed solutions are hidden in the portal (isvisible = false) */
+  isVisible: boolean;
+}
+
+/** Solution membership for one environment. Keys of byFlow are Dataverse workflow ids (FlowSummary.workflowEntityId). */
+export interface EnvSolutions {
+  solutions: SolutionRef[];
+  byFlow: Record<string, string[]>;
+}
+
+// ---- Projects (local metadata only, never written to Power Automate) ----
+
+export interface Project {
+  id: string;
+  name: string;
+  color: string;
+  description?: string | null;
+}
+
+/** Name pattern (case-insensitive regex) that puts matching flows in a project. Lower priority wins. */
+export interface NamingRule {
+  id: string;
+  projectId: string;
+  pattern: string;
+  priority: number;
+}
+
+export interface Metadata {
+  projects: Project[];
+  rules: NamingRule[];
+  /** Manual assignments by flow id. null = manually removed from projects: rules no longer apply to it. */
+  assignments: Record<string, string | null>;
+}
+
+/** One change to a flow's project. "auto" drops the manual assignment so naming rules apply again. */
+export type AssignmentChange = { flowId: string; projectId: string | null } | { flowId: string; auto: true };
+
+export type ProjectSource = 'manual' | 'rule';
+export interface ResolvedProject {
+  projectId: string | null;
+  source: ProjectSource | null;
+  /** The rule that matched (also set when a manual assignment overrides it) */
+  ruleId?: string;
+}
+
+/** Compiles rules once; invalid patterns are skipped. */
+export function compileRules(rules: NamingRule[]): { rule: NamingRule; re: RegExp }[] {
+  return [...rules]
+    .sort((a, b) => a.priority - b.priority)
+    .flatMap((rule) => {
+      try { return [{ rule, re: new RegExp(rule.pattern, 'i') }]; } catch { return []; }
+    });
+}
+
+/** Effective project for a flow: a manual assignment wins, otherwise the first matching rule. */
+export function resolveProject(
+  flow: { id: string; name: string },
+  meta: Pick<Metadata, 'assignments'>,
+  compiled: ReturnType<typeof compileRules>,
+): ResolvedProject {
+  const match = compiled.find((c) => c.re.test(flow.name))?.rule;
+  if (flow.id in meta.assignments) return { projectId: meta.assignments[flow.id] ?? null, source: 'manual', ruleId: match?.id };
+  return match ? { projectId: match.projectId, source: 'rule', ruleId: match.id } : { projectId: null, source: null };
+}
+
+export function isValidPattern(pattern: string): boolean {
+  try { new RegExp(pattern, 'i'); return pattern.length > 0; } catch { return false; }
+}

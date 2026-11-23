@@ -24,6 +24,8 @@ export const portal = {
   // The designer (v3) opened through the preferred solution, as the portal itself does
   flowEdit: (envId: string, flowId: string) => `${PA}/${envId}/solutions/~preferred/flows/${flowId}?v3=true`,
   flowRuns: (envId: string, flowId: string) => `${PA}/${envId}/flows/${flowId}/runs`,
+  // make.powerapps.com opens the solution's object list directly (unverified on make.powerautomate.com)
+  solution: (envId: string, solutionId: string) => `https://make.powerapps.com/environments/${envId}/solutions/${solutionId}`,
 };
 
 export function formatDate(iso: string | null | undefined): string {

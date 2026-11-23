@@ -13,9 +13,9 @@ import { type AccessToken, type TokenProvider, AuthRequiredError, RESOURCES, ide
 
 // The Flow/PowerApps resources are registered *with* a trailing slash, so the scope is "<resource>/.default"
 // = "https://service.flow.microsoft.com//.default" (double slash). That keeps the token's aud identical to
-// what az returns. Graph is registered without one.
+// what az returns. Graph and Dataverse (https://org.crm4.dynamics.com/) take a single slash.
 const scopeFor = (resource: string) =>
-  [resource === RESOURCES.graph ? 'https://graph.microsoft.com/.default' : `${resource}/.default`];
+  [resource === RESOURCES.flow || resource === RESOURCES.powerapps ? `${resource}/.default` : `${resource.replace(/\/$/, '')}/.default`];
 
 export class MsalTokenProvider implements TokenProvider {
   private apps = new Map<string, PublicClientApplication>();

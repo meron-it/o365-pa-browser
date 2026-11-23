@@ -28,6 +28,32 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
+  // Phase 3: projects and naming rules (local metadata only)
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    description TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE UNIQUE INDEX projects_name ON projects(tenant_id, name COLLATE NOCASE);
+  CREATE TABLE naming_rules (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    pattern TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 0
+  );
+  -- A row is a manual assignment. project_id NULL = manually removed (rules don't apply to this flow).
+  CREATE TABLE flow_projects (
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    flow_id TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    PRIMARY KEY (tenant_id, flow_id)
+  );
+  `,
 ];
 
 export type DB = Database.Database;

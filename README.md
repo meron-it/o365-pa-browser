@@ -2,7 +2,7 @@
 
 A local web app for browsing Power Automate cloud flows across tenants and environments. See [PLAN.md](PLAN.md) for the full design and [spike/FINDINGS.md](spike/FINDINGS.md) for what the Power Automate APIs actually return.
 
-**Status:** Phase 2. Tenants, sign-in, environments and the flow list work: owned and shared flows merged, fuzzy search (`/` to focus), filters and sort kept in the URL and restored per tenant, cached per environment with background refresh.
+**Status:** Phase 3. Tenants, sign-in, environments, the flow list (owned + shared, fuzzy search, persistent filters), local projects (naming rules with live preview, multi-select, undo, JSON backup) and solution membership from Dataverse.
 
 ## Requirements
 

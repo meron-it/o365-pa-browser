@@ -22,4 +22,5 @@ export const config = {
 export const TTL = {
   environments: 24 * 60 * 60,
   flows: 30 * 60,
+  solutions: 60 * 60,
 };

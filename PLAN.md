@@ -120,7 +120,7 @@ Flows inside solutions sometimes don't appear in the Flow API list for non-owner
 - Edit: `https://make.powerautomate.com/environments/{envId}/solutions/~preferred/flows/{flowId}?v3=true` (confirmed by the user; opens the new designer).
 - Run history: `https://make.powerautomate.com/environments/{envId}/flows/{flowId}/runs`.
 - Single run: `https://make.powerautomate.com/environments/{envId}/flows/{flowId}/runs/{runId}`.
-- Solution: `https://make.powerautomate.com/environments/{envId}/solutions/{solutionId}` (or the make.powerapps.com equivalent; verify which one opens the solution's object list directly).
+- Solution: `https://make.powerapps.com/environments/{envId}/solutions/{solutionId}` (used now; still to confirm it opens the object list directly).
 
 ---
 
@@ -376,7 +376,7 @@ Workspaces, Fastify, Vite, SQLite with migrations, MSAL interactive + device cod
 **Phase 2: Flow list with SWR cache (2–3 days)** ✅ done
 Owned + shared merge, paging, throttling, cache layer, SSE, refresh indicator, virtualised table, search, filters persisted in the URL, portal links.
 
-**Phase 3: Projects, metadata and solutions (2–3 days)**
+**Phase 3: Projects, metadata and solutions (2–3 days)** ✅ done, except: drag and drop, group-by-project, the "Add flows" picker on a project page, and rules that create projects from a capture group. Multi-select plus the Unassigned view cover adding flows for now.
 Naming rules with live preview, project sidebar, add/remove UX (multi-select action bar, drag and drop, chip combobox, "Add flows" picker, undo), manual exclusions, group-by-project, unassigned/linter view, JSON backup export/import. Solution membership from Dataverse, solution badge/column/filter and open-solution icon button.
 
 **Phase 4: Detail, health and run history (2–3 days)**

@@ -10,6 +10,8 @@ import { EventBus } from '../src/events.ts';
 import { PaClient } from '../src/pa/client.ts';
 import { mapEnvironment } from '../src/pa/environments.ts';
 import { fetchFlows, mapFlow } from '../src/pa/flows.ts';
+import { fetchSolutions } from '../src/pa/solutions.ts';
+import { compileRules, resolveProject } from '@pab/shared';
 
 const TENANT = '7198160c-1fdf-4552-a825-9f2ddab1ee96';
 const TOKEN = 'x'.repeat(43);
@@ -216,5 +218,92 @@ describe('flows', () => {
     auth.getToken = async (...a) => ({ ...(await getToken(...a)), oid: ME });
     const flows = await fetchFlows(new PaClient(auth, fetchImpl), auth, { id: TENANT } as Tenant, 'env');
     expect(flows.map((f) => [f.id, f.mine])).toEqual([['p1', true], ['t1', true], ['t2', false]]);
+  });
+});
+
+describe('projects and metadata', () => {
+  const T = `/api/tenants/${TENANT}`;
+  async function withTenant() {
+    const s = await setup();
+    await s.inject('POST', '/api/tenants', { id: TENANT, label: 'Meron', authMode: 'az' });
+    return s;
+  }
+
+  it('creates projects and rules, rejects duplicates and bad patterns', async () => {
+    const { inject } = await withTenant();
+    const p = (await inject('POST', `${T}/projects`, { name: 'ACME', color: '#0f6cbd' })).json();
+    expect((await inject('POST', `${T}/projects`, { name: 'acme', color: '#0f6cbd' })).statusCode).toBe(409);
+    expect((await inject('POST', `${T}/rules`, { projectId: p.id, pattern: '([' })).statusCode).toBe(400);
+    expect((await inject('POST', `${T}/rules`, { projectId: 'nope', pattern: '^ACME' })).statusCode).toBe(404);
+    const r = await inject('POST', `${T}/rules`, { projectId: p.id, pattern: '^ACME' });
+    expect(r.statusCode).toBe(201);
+    expect((await inject('GET', `${T}/metadata`)).json()).toMatchObject({ projects: [{ name: 'ACME' }], rules: [{ pattern: '^ACME', priority: 0 }], assignments: {} });
+  });
+
+  it('assigns flows and returns the changes that undo it', async () => {
+    const { inject } = await withTenant();
+    const a = (await inject('POST', `${T}/projects`, { name: 'A', color: '#0f6cbd' })).json();
+    const b = (await inject('POST', `${T}/projects`, { name: 'B', color: '#0f6cbd' })).json();
+    await inject('PUT', `${T}/assignments`, [{ flowId: 'f1', projectId: a.id }]);
+    const { undo } = (await inject('PUT', `${T}/assignments`, [{ flowId: 'f1', projectId: b.id }, { flowId: 'f2', projectId: null }, { flowId: 'f3', projectId: 'gone' }])).json();
+    expect(undo).toEqual([{ flowId: 'f1', projectId: a.id }, { flowId: 'f2', auto: true }]);
+    expect((await inject('GET', `${T}/metadata`)).json().assignments).toEqual({ f1: b.id, f2: null });
+    await inject('PUT', `${T}/assignments`, undo);
+    expect((await inject('GET', `${T}/metadata`)).json().assignments).toEqual({ f1: a.id });
+  });
+
+  it('deleting a project drops its rules and assignments; deleting the tenant drops everything', async () => {
+    const { inject, ctx } = await withTenant();
+    const p = (await inject('POST', `${T}/projects`, { name: 'A', color: '#0f6cbd' })).json();
+    await inject('POST', `${T}/rules`, { projectId: p.id, pattern: '^A' });
+    await inject('PUT', `${T}/assignments`, [{ flowId: 'f1', projectId: p.id }, { flowId: 'f2', projectId: null }]);
+    expect((await inject('DELETE', `${T}/projects/${p.id}`)).statusCode).toBe(204);
+    expect((await inject('GET', `${T}/metadata`)).json()).toEqual({ projects: [], rules: [], assignments: { f2: null } });
+    await inject('DELETE', T);
+    expect(ctx.db.prepare('SELECT count(*) n FROM flow_projects').get()).toEqual({ n: 0 });
+  });
+
+  it('exports and imports a backup', async () => {
+    const { inject } = await withTenant();
+    const p = (await inject('POST', `${T}/projects`, { name: 'A', color: '#0f6cbd' })).json();
+    await inject('POST', `${T}/rules`, { projectId: p.id, pattern: '^A' });
+    await inject('PUT', `${T}/assignments`, [{ flowId: 'f1', projectId: p.id }]);
+    const backup = (await inject('GET', `${T}/metadata/export`)).json();
+    await inject('DELETE', `${T}/projects/${p.id}`);
+    const restored = (await inject('POST', `${T}/metadata/import`, { ...backup, rules: [...backup.rules, { id: 'x', projectId: 'missing', pattern: 'y', priority: 0 }] })).json();
+    expect(restored).toMatchObject({ projects: [{ id: p.id, name: 'A' }], rules: [{ pattern: '^A' }], assignments: { f1: p.id } });
+    expect(restored.rules).toHaveLength(1);
+    expect((await inject('POST', `${T}/metadata/import`, { version: 2 })).statusCode).toBe(400);
+  });
+
+  it('resolves projects: manual beats rules, null opts out, first rule by priority wins', () => {
+    const compiled = compileRules([
+      { id: 'r2', projectId: 'p2', pattern: 'sync', priority: 1 },
+      { id: 'r1', projectId: 'p1', pattern: '^acme', priority: 0 },
+      { id: 'bad', projectId: 'p3', pattern: '(', priority: -1 },
+    ]);
+    const meta = { assignments: { m1: 'p9', m2: null } as Record<string, string | null> };
+    expect(resolveProject({ id: 'x', name: 'ACME invoice sync' }, meta, compiled)).toEqual({ projectId: 'p1', source: 'rule', ruleId: 'r1' });
+    expect(resolveProject({ id: 'm1', name: 'ACME' }, meta, compiled)).toEqual({ projectId: 'p9', source: 'manual', ruleId: 'r1' });
+    expect(resolveProject({ id: 'm2', name: 'ACME' }, meta, compiled)).toMatchObject({ projectId: null, source: 'manual' });
+    expect(resolveProject({ id: 'y', name: 'Other' }, meta, compiled)).toEqual({ projectId: null, source: null });
+  });
+});
+
+describe('fetchSolutions', () => {
+  it('maps flows to solutions and drops system solutions', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      const value = decodeURIComponent(url).includes('solutioncomponents')
+        ? [{ objectid: 'w1', _solutionid_value: 's1' }, { objectid: 'w1', _solutionid_value: 'def' }, { objectid: 'w2', _solutionid_value: 'def' }]
+        : [
+            { solutionid: 's1', friendlyname: 'Invoices', uniquename: 'invoices', ismanaged: false, isvisible: true },
+            { solutionid: 'def', friendlyname: 'Default Solution', uniquename: 'Default', ismanaged: false, isvisible: true },
+            { solutionid: 's2', friendlyname: 'Empty', uniquename: 'empty', ismanaged: true, isvisible: true },
+          ];
+      return new Response(JSON.stringify({ value }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const r = await fetchSolutions(new PaClient(fakeAuth(), fetchImpl), { id: TENANT } as Tenant, 'https://org.crm4.dynamics.com/');
+    expect(r).toEqual({ solutions: [{ id: 's1', name: 'Invoices', uniqueName: 'invoices', isManaged: false, isVisible: true }], byFlow: { w1: ['s1'] } });
+    expect(String((fetchImpl as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])).toMatch(/^https:\/\/org\.crm4\.dynamics\.com\/api\/data\/v9\.2\//);
   });
 });

@@ -9,6 +9,8 @@ import type { DB } from './db.ts';
 import { EventBus, registerEvents } from './events.ts';
 import { PaClient } from './pa/client.ts';
 import { registerTenantRoutes } from './routes/tenants.ts';
+import { registerMetadataRoutes } from './routes/metadata.ts';
+import { MetadataRepo } from './metadata.ts';
 import { registerSecurity } from './security.ts';
 import { TenantRepo } from './tenants.ts';
 
@@ -19,6 +21,7 @@ export interface Ctx {
   auth: Auth;
   client: PaClient;
   tenants: TenantRepo;
+  metadata: MetadataRepo;
 }
 
 export interface AppOptions {
@@ -47,12 +50,14 @@ export async function buildApp(o: AppOptions): Promise<{ app: FastifyInstance; c
     cache: new SwrCache(o.db, bus),
     client: new PaClient(auth, o.fetchImpl),
     tenants: new TenantRepo(o.db),
+    metadata: new MetadataRepo(o.db),
   };
 
   registerSecurity(app, { token: o.sessionToken, port: o.port, extraOrigins: o.extraOrigins });
   registerEvents(app, bus);
   app.get('/api/health', async () => ({ ok: true, dev: !o.serveWeb }));
   registerTenantRoutes(app, ctx);
+  registerMetadataRoutes(app, ctx);
 
   if (o.serveWeb && existsSync(WEB_DIST)) {
     await app.register(fastifyStatic, { root: WEB_DIST });

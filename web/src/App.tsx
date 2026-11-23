@@ -12,7 +12,7 @@ import { TenantsPage } from './pages/Tenants.tsx';
 import { TOASTER_ID, lastTenant } from './util.ts';
 
 const useStyles = makeStyles({
-  main: { padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalXXL}`, maxWidth: '1600px', margin: '0 auto' },
+  main: { padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalXXL}`, maxWidth: '1920px', margin: '0 auto' },
   center: { display: 'flex', justifyContent: 'center', padding: '80px' },
 });
 

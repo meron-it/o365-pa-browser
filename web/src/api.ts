@@ -1,6 +1,9 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { AuthStatus, AzAccountOption, Cached, Environment, FlowSummary, Tenant, TenantInput } from '@pab/shared';
+import type {
+  AssignmentChange, AuthStatus, AzAccountOption, Cached, EnvSolutions, Environment, FlowSummary, Metadata, NamingRule, Project,
+  SolutionRef, Tenant, TenantInput,
+} from '@pab/shared';
 import { cacheKey } from '@pab/shared';
 
 export class ApiError extends Error {
@@ -139,5 +142,89 @@ export function useTenantMutations() {
       return r;
     },
     logout: async (id: string) => { await api(`/api/tenants/${id}/logout`, { method: 'POST' }); await qc.invalidateQueries({ queryKey: ['auth', id] }); },
+  };
+}
+
+// ---- Solutions (per environment with Dataverse) ----
+
+export interface FlowSolutions {
+  /** Dataverse workflow id -> the solutions that flow is in */
+  byWorkflow: Map<string, SolutionRef[]>;
+  /** Every solution that holds a flow, by environment */
+  all: { envId: string; solution: SolutionRef }[];
+}
+
+export function useSolutions(tenantId: string | undefined, envs: Environment[]): FlowSolutions {
+  const withDv = useMemo(() => envs.filter((e) => e.dataverseUrl), [envs]);
+  const cached = useQueries({
+    queries: withDv.map((e) => {
+      const url = `/api/tenants/${tenantId}/environments/${e.id}/solutions`;
+      return {
+        queryKey: ['cached', cacheKey.solutions(tenantId!, e.id)],
+        queryFn: () => api<Cached<EnvSolutions>>(url),
+        meta: { url },
+        staleTime: Infinity,
+      };
+    }),
+    combine: (results) => results.map((r) => r.data?.data),
+  });
+  return useMemo(() => {
+    const byWorkflow = new Map<string, SolutionRef[]>();
+    const all: FlowSolutions['all'] = [];
+    withDv.forEach((env, i) => {
+      const d = cached[i];
+      if (!d) return;
+      const byId = new Map(d.solutions.map((s) => [s.id, s]));
+      for (const s of d.solutions) all.push({ envId: env.id, solution: s });
+      for (const [wf, ids] of Object.entries(d.byFlow)) byWorkflow.set(wf, ids.flatMap((id) => byId.get(id) ?? []));
+    });
+    return { byWorkflow, all };
+  }, [withDv, cached]);
+}
+
+// ---- Projects (local metadata) ----
+
+const EMPTY_META: Metadata = { projects: [], rules: [], assignments: {} };
+
+export function useMetadata(tenantId: string | undefined) {
+  const q = useQuery({
+    queryKey: ['meta', tenantId],
+    queryFn: () => api<Metadata>(`/api/tenants/${tenantId}/metadata`),
+    enabled: !!tenantId,
+  });
+  return q.data ?? EMPTY_META;
+}
+
+/** Applies assignment changes to the cached metadata right away, so the list updates without waiting. */
+function applyChanges(m: Metadata, changes: AssignmentChange[]): Metadata {
+  const assignments = { ...m.assignments };
+  for (const c of changes) {
+    if ('auto' in c) delete assignments[c.flowId];
+    else assignments[c.flowId] = c.projectId;
+  }
+  return { ...m, assignments };
+}
+
+export function useMetadataMutations(tenantId: string) {
+  const qc = useQueryClient();
+  const key = ['meta', tenantId];
+  const base = `/api/tenants/${tenantId}`;
+  const done = () => qc.invalidateQueries({ queryKey: key });
+  const call = async <T>(path: string, method: string, body?: unknown) => {
+    try { return await api<T>(`${base}${path}`, { method, body }); } finally { await done(); }
+  };
+  return {
+    createProject: (p: Omit<Project, 'id'>) => call<Project>('/projects', 'POST', p),
+    updateProject: (id: string, p: Partial<Omit<Project, 'id'>>) => call<Project>(`/projects/${id}`, 'PATCH', p),
+    deleteProject: (id: string) => call<void>(`/projects/${id}`, 'DELETE'),
+    createRule: (r: Omit<NamingRule, 'id' | 'priority'> & { priority?: number }) => call<NamingRule>('/rules', 'POST', r),
+    updateRule: (id: string, r: Partial<Omit<NamingRule, 'id'>>) => call<NamingRule>(`/rules/${id}`, 'PATCH', r),
+    deleteRule: (id: string) => call<void>(`/rules/${id}`, 'DELETE'),
+    importBackup: (backup: unknown) => call<Metadata>('/metadata/import', 'POST', backup),
+    /** Returns the changes that undo this one */
+    assign: async (changes: AssignmentChange[]) => {
+      qc.setQueryData<Metadata>(key, (m) => (m ? applyChanges(m, changes) : m));
+      return (await call<{ undo: AssignmentChange[] }>('/assignments', 'PUT', changes)).undo;
+    },
   };
 }

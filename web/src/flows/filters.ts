@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-export type SortKey = 'name' | 'env' | 'state' | 'trigger' | 'modified' | 'owner';
+export type SortKey = 'name' | 'project' | 'env' | 'state' | 'trigger' | 'solution' | 'modified' | 'owner';
 export type Owner = 'all' | 'mine' | 'shared';
 
 export interface FlowFilters {
@@ -14,6 +14,10 @@ export interface FlowFilters {
   state: string[];
   trigger: string[];
   connector: string[];
+  /** Solution ids, or NO_SOLUTION */
+  solution: string[];
+  /** '' = all, NO_PROJECT = unassigned, otherwise a project id. Set from the project sidebar. */
+  project: string;
   owner: Owner;
   /** modified within N days ('' = any) */
   modified: string;
@@ -21,12 +25,15 @@ export interface FlowFilters {
   dir: 'asc' | 'desc';
 }
 
+export const NO_PROJECT = '_none';
+export const NO_SOLUTION = '_none';
+
 export const DEFAULT_FILTERS: FlowFilters = {
-  q: '', env: [], state: [], trigger: [], connector: [], owner: 'all', modified: '', sort: 'modified', dir: 'desc',
+  q: '', env: [], state: [], trigger: [], connector: [], solution: [], project: '', owner: 'all', modified: '', sort: 'modified', dir: 'desc',
 };
 
-const LIST_KEYS = ['env', 'state', 'trigger', 'connector'] as const;
-const SORT_KEYS: SortKey[] = ['name', 'env', 'state', 'trigger', 'modified', 'owner'];
+const LIST_KEYS = ['env', 'state', 'trigger', 'connector', 'solution'] as const;
+const SORT_KEYS: SortKey[] = ['name', 'project', 'env', 'state', 'trigger', 'solution', 'modified', 'owner'];
 
 export function parseFilters(p: URLSearchParams): FlowFilters {
   const list = (k: string) => p.getAll(k).filter(Boolean);
@@ -38,6 +45,8 @@ export function parseFilters(p: URLSearchParams): FlowFilters {
     state: list('state'),
     trigger: list('trigger'),
     connector: list('connector'),
+    solution: list('solution'),
+    project: p.get('project') ?? '',
     owner: owner === 'mine' || owner === 'shared' ? owner : 'all',
     modified: /^\d+$/.test(p.get('modified') ?? '') ? p.get('modified')! : '',
     sort: SORT_KEYS.includes(sort) ? sort : DEFAULT_FILTERS.sort,
@@ -50,6 +59,7 @@ export function serializeFilters(f: FlowFilters): URLSearchParams {
   const p = new URLSearchParams();
   if (f.q) p.set('q', f.q);
   for (const k of LIST_KEYS) for (const v of f[k]) p.append(k, v);
+  if (f.project) p.set('project', f.project);
   if (f.owner !== 'all') p.set('owner', f.owner);
   if (f.modified) p.set('modified', f.modified);
   if (f.sort !== DEFAULT_FILTERS.sort) p.set('sort', f.sort);
@@ -58,7 +68,7 @@ export function serializeFilters(f: FlowFilters): URLSearchParams {
 }
 
 export const activeFilterCount = (f: FlowFilters) =>
-  f.env.length + f.state.length + f.trigger.length + f.connector.length + (f.owner !== 'all' ? 1 : 0) + (f.modified ? 1 : 0);
+  f.env.length + f.state.length + f.trigger.length + f.connector.length + f.solution.length + (f.owner !== 'all' ? 1 : 0) + (f.modified ? 1 : 0);
 
 const storageKey = (tenantId: string) => `pab:flowFilters:${tenantId}`;
 const store = {
@@ -88,7 +98,11 @@ export function useFlowFilters(tenantId: string) {
     [params, setParams, tenantId],
   );
 
-  const clear = useCallback(() => update({ ...DEFAULT_FILTERS, q: filters.q, sort: filters.sort, dir: filters.dir }), [update, filters]);
+  // Keeps the search, sort and sidebar project: "Clear filters" is about the filter bar
+  const clear = useCallback(
+    () => update({ ...DEFAULT_FILTERS, q: filters.q, project: filters.project, sort: filters.sort, dir: filters.dir }),
+    [update, filters],
+  );
 
   return { filters, update, clear };
 }
