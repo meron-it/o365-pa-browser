@@ -11,7 +11,9 @@ import { PaClient } from '../src/pa/client.ts';
 import { mapEnvironment } from '../src/pa/environments.ts';
 import { fetchFlows, mapFlow } from '../src/pa/flows.ts';
 import { fetchSolutions } from '../src/pa/solutions.ts';
-import { compileRules, resolveProject } from '@pab/shared';
+import { buildActionTree, compileRules, healthFromRuns, resolveProject, walk, type RunSummary } from '@pab/shared';
+import { envDataHost, fetchRunDetail, fetchRunIo, isIoHost, mapRepetition, mapRun } from '../src/pa/runs.ts';
+import { mapConnections, recurrenceOf } from '../src/pa/detail.ts';
 
 const TENANT = '7198160c-1fdf-4552-a825-9f2ddab1ee96';
 const TOKEN = 'x'.repeat(43);
@@ -258,7 +260,7 @@ describe('projects and metadata', () => {
     await inject('POST', `${T}/rules`, { projectId: p.id, pattern: '^A' });
     await inject('PUT', `${T}/assignments`, [{ flowId: 'f1', projectId: p.id }, { flowId: 'f2', projectId: null }]);
     expect((await inject('DELETE', `${T}/projects/${p.id}`)).statusCode).toBe(204);
-    expect((await inject('GET', `${T}/metadata`)).json()).toEqual({ projects: [], rules: [], assignments: { f2: null } });
+    expect((await inject('GET', `${T}/metadata`)).json()).toEqual({ projects: [], rules: [], assignments: { f2: null }, deprecated: {} });
     await inject('DELETE', T);
     expect(ctx.db.prepare('SELECT count(*) n FROM flow_projects').get()).toEqual({ n: 0 });
   });
@@ -305,5 +307,163 @@ describe('fetchSolutions', () => {
     const r = await fetchSolutions(new PaClient(fakeAuth(), fetchImpl), { id: TENANT } as Tenant, 'https://org.crm4.dynamics.com/');
     expect(r).toEqual({ solutions: [{ id: 's1', name: 'Invoices', uniqueName: 'invoices', isManaged: false, isVisible: true }], byFlow: { w1: ['s1'] } });
     expect(String((fetchImpl as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])).toMatch(/^https:\/\/org\.crm4\.dynamics\.com\/api\/data\/v9\.2\//);
+  });
+});
+
+describe('deprecation', () => {
+  const T = `/api/tenants/${TENANT}`;
+  it('marks, keeps the date on note changes, undoes and exports', async () => {
+    const { inject } = await setup();
+    await inject('POST', '/api/tenants', { id: TENANT, label: 'Meron', authMode: 'az' });
+    const first = (await inject('PUT', `${T}/deprecated`, [{ flowId: 'f1', deprecated: true, note: 'replaced by f2' }])).json();
+    expect(first.undo).toEqual([{ flowId: 'f1', deprecated: false }]);
+    const at = (await inject('GET', `${T}/metadata`)).json().deprecated.f1.at;
+    const second = (await inject('PUT', `${T}/deprecated`, [{ flowId: 'f1', deprecated: true, note: 'new note' }])).json();
+    expect(second.undo).toEqual([{ flowId: 'f1', deprecated: true, note: 'replaced by f2', at }]);
+    expect((await inject('GET', `${T}/metadata`)).json().deprecated).toEqual({ f1: { at, note: 'new note' } });
+    expect((await inject('GET', `${T}/metadata/export`)).json().deprecated.f1.note).toBe('new note');
+    // Undoing an unmark brings the original date back
+    const unmark = (await inject('PUT', `${T}/deprecated`, [{ flowId: 'f1', deprecated: false }])).json();
+    await inject('PUT', `${T}/deprecated`, unmark.undo);
+    expect((await inject('GET', `${T}/metadata`)).json().deprecated).toEqual({ f1: { at, note: 'new note' } });
+    await inject('PUT', `${T}/deprecated`, first.undo);
+    expect((await inject('GET', `${T}/metadata`)).json().deprecated).toEqual({});
+  });
+});
+
+describe('runs', () => {
+  const run = (id: string, status: string) => ({ name: id, properties: { status, startTime: `2026-11-2${id.length}T10:00:00Z`, trigger: { name: 'manual' } } });
+
+  it('maps runs and puts the trigger first in the action list', async () => {
+    expect(mapRun({ name: 'r1', properties: { status: 'Failed', startTime: 't', code: 'ActionFailed' } })).toMatchObject({ id: 'r1', status: 'Failed', errorCode: 'ActionFailed' });
+    const fetchImpl = vi.fn(async (url: string) => {
+      const body = url.includes('/actions?')
+        ? { value: [{ name: 'Compose', properties: { status: 'Failed', error: { code: 'X', message: 'boom' }, inputsLink: { uri: 'https://prod-1.westeurope.logic.azure.com/a' } } }] }
+        : { name: 'r1', properties: { status: 'Failed', startTime: 't', trigger: { name: 'manual', status: 'Succeeded', outputsLink: { uri: 'https://x.logic.azure.com/o' } } } };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as unknown as typeof fetch;
+    const d = await fetchRunDetail(new PaClient(fakeAuth(), fetchImpl), { id: TENANT } as Tenant, 'env', 'flow', 'r1');
+    expect(d.actions).toEqual([
+      expect.objectContaining({ name: 'manual', isTrigger: true, hasOutputs: true, hasInputs: false }),
+      expect.objectContaining({ name: 'Compose', status: 'Failed', errorMessage: 'boom', hasInputs: true }),
+    ]);
+  });
+
+  it("only fetches run data from the environment's data host or Logic Apps storage", async () => {
+    const env = 'c6d9097b-8b62-e49c-a1bb-5128cf4b504d';
+    expect(envDataHost(env)).toBe('c6d9097b8b62e49ca1bb5128cf4b50.4d.environment.api.powerplatformusercontent.com');
+    expect(isIoHost(`https://${envDataHost(env)}/runs/x?sig=1`, env)).toBe(true);
+    expect(isIoHost(`https://${envDataHost(env)}/x`, 'ffffffff-8b62-e49c-a1bb-5128cf4b504d')).toBe(false);
+    expect(isIoHost('https://other.environment.api.powerplatformusercontent.com/x', env)).toBe(false);
+    expect(isIoHost('https://prod-12.westeurope.logic.azure.com:443/workflows/x', env)).toBe(true);
+    expect(isIoHost('https://evil.example.com/?x=.logic.azure.com', env)).toBe(false);
+    expect(isIoHost('http://prod.logic.azure.com/x', env)).toBe(false);
+    const api = vi.fn(async () => new Response(JSON.stringify({ name: 'A', properties: { outputsLink: { uri: 'https://attacker.test/steal' } } }), { status: 200 })) as unknown as typeof fetch;
+    const plain = vi.fn() as unknown as typeof fetch;
+    await expect(fetchRunIo(new PaClient(fakeAuth(), api), { id: TENANT } as Tenant, 'env', 'flow', 'r1', { name: 'A', isTrigger: false }, 'outputs', plain)).rejects.toThrow(/Unexpected host/);
+    expect(plain).not.toHaveBeenCalled();
+  });
+
+  it('reads JSON inputs and truncates large ones', async () => {
+    const api = vi.fn(async () => new Response(JSON.stringify({ name: 'A', properties: { inputsLink: { uri: 'https://p.logic.azure.com/i', contentSize: 12 } } }), { status: 200 })) as unknown as typeof fetch;
+    const client = new PaClient(fakeAuth(), api);
+    const json = await fetchRunIo(client, { id: TENANT } as Tenant, 'env', 'flow', 'r1', { name: 'A', isTrigger: false }, 'inputs',
+      (async () => new Response('{"a":1}')) as unknown as typeof fetch);
+    expect(json).toEqual({ content: { a: 1 }, size: 12, truncated: false });
+    const big = await fetchRunIo(client, { id: TENANT } as Tenant, 'env', 'flow', 'r1', { name: 'A', isTrigger: false }, 'inputs',
+      (async () => new Response('x'.repeat(600_000))) as unknown as typeof fetch);
+    expect(big.truncated).toBe(true);
+    expect((big.content as string).length).toBe(512 * 1024);
+  });
+
+  it('reads loop iterations and their inputs', async () => {
+    expect(mapRepetition({ name: '000001', properties: { status: 'Succeeded', repetitionIndexes: [{ scopeName: 'Loop', itemIndex: 1 }], inputsLink: { uri: 'https://p.logic.azure.com/i' } } }))
+      .toEqual({ name: '000001', status: 'Succeeded', indexes: [1], errorMessage: null, hasInputs: true, hasOutputs: false });
+    const api = vi.fn(async () => new Response(JSON.stringify({ name: '000001', properties: { inputsLink: { uri: 'https://p.logic.azure.com/i' } } }), { status: 200 })) as unknown as typeof fetch;
+    await fetchRunIo(new PaClient(fakeAuth(), api), { id: TENANT } as Tenant, 'env', 'flow', 'r1', { name: 'A', isTrigger: false, repetition: '000001' }, 'inputs',
+      (async () => new Response('"x"')) as unknown as typeof fetch);
+    expect(String((api as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![0])).toContain('/actions/A/repetitions/000001?');
+  });
+
+  it('health: ok, warning, failing, no runs; running runs are ignored', () => {
+    const r = (status: string): RunSummary => ({ id: status, status, startTime: '2026-11-23T10:00:00Z' });
+    expect(healthFromRuns([], 'now').status).toBe('no-runs');
+    expect(healthFromRuns([r('Succeeded'), r('Succeeded')], 'now')).toMatchObject({ status: 'ok', total: 2, failed: 0 });
+    expect(healthFromRuns([r('Succeeded'), r('Failed')], 'now')).toMatchObject({ status: 'warning', failed: 1 });
+    expect(healthFromRuns([r('Running'), r('Failed'), r('Succeeded')], 'now')).toMatchObject({ status: 'failing', lastStatus: 'Running' });
+  });
+
+  it('health job reads runs for each flow in the background and reports progress', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      const value = url.includes('/flows/f1/') ? [run('r1', 'Failed')] : [run('r2', 'Succeeded')];
+      return new Response(JSON.stringify({ value }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const { inject, ctx } = await setup({ fetchImpl });
+    await inject('POST', '/api/tenants', { id: TENANT, label: 'Meron', authMode: 'az' });
+    await ctx.cache.refresh({ key: `flows:${TENANT}:env`, tenantId: TENANT, ttl: 60, fetch: async () => [{ id: 'f1', state: 'Started' }, { id: 'f2', state: 'Stopped' }] });
+    const first = (await inject('GET', `/api/tenants/${TENANT}/environments/env/health`)).json();
+    expect(first).toMatchObject({ pending: 2, total: 2 });
+    await vi.waitFor(async () => {
+      const h = (await inject('GET', `/api/tenants/${TENANT}/environments/env/health`)).json();
+      expect(h.pending).toBe(0);
+      expect(h.byFlow).toMatchObject({ f1: { status: 'failing' }, f2: { status: 'ok' } });
+    });
+  });
+});
+
+describe('flow detail', () => {
+  it('maps connection status and recurrence', () => {
+    const refs = {
+      shared_sharepointonline: { id: '/providers/Microsoft.PowerApps/apis/shared_sharepointonline', connectionName: 'c1', source: 'Embedded', displayName: 'SharePoint' },
+      shared_office365: { id: '/providers/Microsoft.PowerApps/apis/shared_office365', connectionName: 'c2' },
+      shared_teams: { id: '/providers/Microsoft.PowerApps/apis/shared_teams', connectionName: 'c3' },
+    };
+    const conns = [
+      { name: 'c1', properties: { statuses: [{ status: 'Connected' }] } },
+      { name: 'c2', properties: { statuses: [{ status: 'Error', error: { message: 'Token expired' } }] } },
+    ];
+    expect(mapConnections(refs, conns).map((c) => [c.displayName, c.status, c.statusMessage ?? null])).toEqual([
+      ['SharePoint', 'Connected', null], ['office365', 'Error', 'Token expired'], ['teams', 'Unknown', null],
+    ]);
+    // Solution flows go through a connection reference
+    const viaRef = mapConnections(
+      { shared_sharepointonline: { connectionReferenceLogicalName: 'pab_sp', apiDefinition: { name: 'shared_sharepointonline', properties: { displayName: 'SharePoint' } } } },
+      conns, new Map([['pab_sp', 'c1']]),
+    );
+    expect(viaRef[0]).toMatchObject({ apiName: 'shared_sharepointonline', connectionName: 'c1', connectionReference: 'pab_sp', status: 'Connected' });
+    expect(mapConnections({ x: { connectionReferenceLogicalName: 'pab_unset' } }, conns, new Map([['pab_unset', null]]))[0])
+      .toMatchObject({ status: 'Error', statusMessage: 'The connection reference has no connection' });
+    expect(recurrenceOf({ triggers: { Recurrence: { type: 'Recurrence', recurrence: { frequency: 'Day', interval: 1, timeZone: 'Romance Standard Time' } } } }))
+      .toEqual({ frequency: 'Day', interval: 1, startTime: null, timeZone: 'Romance Standard Time' });
+    expect(recurrenceOf({ triggers: { manual: { type: 'Request' } } })).toBeNull();
+  });
+});
+
+describe('buildActionTree', () => {
+  it('orders by runAfter, nests scopes and branches, and overlays run status', () => {
+    const def = {
+      actions: {
+        Send_email: { type: 'OpenApiConnection', runAfter: { Condition: ['Succeeded'] } },
+        Compose: { type: 'Compose', runAfter: {} },
+        Condition: {
+          type: 'If', runAfter: { Compose: ['Succeeded'] },
+          actions: { Yes_step: { type: 'Compose' } },
+          else: { actions: { No_step: { type: 'Compose' } } },
+        },
+        Loop: { type: 'Foreach', runAfter: { Send_email: ['Failed'] }, actions: { Inner: { type: 'Compose' } } },
+      },
+    };
+    const run = (name: string, status: string) => ({ name, status, hasInputs: false, hasOutputs: false });
+    const { trigger, nodes } = buildActionTree(def, [{ ...run('manual', 'Succeeded'), isTrigger: true }, run('Compose', 'Succeeded'), run('Condition', 'Succeeded'), run('Yes_step', 'Succeeded'), run('Send_email', 'Failed')]);
+    expect(trigger?.name).toBe('manual');
+    expect(nodes.map((n) => n.name)).toEqual(['Compose', 'Condition', 'Send_email', 'Loop']);
+    const cond = nodes[1]!;
+    expect(cond.children.map((n) => [n.name, n.run?.status])).toEqual([['Yes_step', 'Succeeded']]);
+    expect(cond.branches).toEqual([{ label: 'If no', children: [expect.objectContaining({ name: 'No_step', run: null })] }]);
+    expect([...walk(nodes)].map((n) => n.name)).toEqual(['Compose', 'Condition', 'Yes_step', 'No_step', 'Send_email', 'Loop', 'Inner']);
+  });
+  it('falls back to a flat list without a definition', () => {
+    const { nodes } = buildActionTree(null, [{ name: 'A', status: 'Succeeded', hasInputs: false, hasOutputs: false }]);
+    expect(nodes.map((n) => n.name)).toEqual(['A']);
   });
 });

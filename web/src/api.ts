@@ -1,8 +1,8 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type {
-  AssignmentChange, AuthStatus, AzAccountOption, Cached, EnvSolutions, Environment, FlowSummary, Metadata, NamingRule, Project,
-  SolutionRef, Tenant, TenantInput,
+  AssignmentChange, AuthStatus, AzAccountOption, Cached, DeprecationChange, EnvHealth, EnvSolutions, Environment, FlowDetail,
+  FlowHealth, FlowSummary, Metadata, NamingRule, Project, RunDetail, RunIo, RunRepetition, RunsPage, SolutionRef, Tenant, TenantInput,
 } from '@pab/shared';
 import { cacheKey } from '@pab/shared';
 
@@ -52,6 +52,14 @@ export function useCached<T>(serverKey: string | null, url: string | null) {
     staleTime: Infinity,
     placeholderData: (prev) => prev,
   });
+}
+
+/** Ask the server to refresh one cached resource (identified by its server key). */
+export async function refreshKey(qc: QueryClient, serverKey: string) {
+  const q = qc.getQueryCache().find({ queryKey: ['cached', serverKey] });
+  const url = q?.meta?.url as string | undefined;
+  if (!q || !url) return;
+  qc.setQueryData(q.queryKey, await api<Cached<unknown>>(`${url}${url.includes('?') ? '&' : '?'}refresh=1`));
 }
 
 /** Ask the server to refresh every cached resource currently on screen. */
@@ -184,7 +192,7 @@ export function useSolutions(tenantId: string | undefined, envs: Environment[]):
 
 // ---- Projects (local metadata) ----
 
-const EMPTY_META: Metadata = { projects: [], rules: [], assignments: {} };
+const EMPTY_META: Metadata = { projects: [], rules: [], assignments: {}, deprecated: {} };
 
 export function useMetadata(tenantId: string | undefined) {
   const q = useQuery({
@@ -193,6 +201,16 @@ export function useMetadata(tenantId: string | undefined) {
     enabled: !!tenantId,
   });
   return q.data ?? EMPTY_META;
+}
+
+/** Applies deprecation changes to the cached metadata right away. */
+function applyDeprecation(m: Metadata, changes: DeprecationChange[]): Metadata {
+  const deprecated = { ...m.deprecated };
+  for (const c of changes) {
+    if (!c.deprecated) delete deprecated[c.flowId];
+    else deprecated[c.flowId] = { at: c.at ?? deprecated[c.flowId]?.at ?? new Date().toISOString(), note: c.note ?? deprecated[c.flowId]?.note ?? null };
+  }
+  return { ...m, deprecated };
 }
 
 /** Applies assignment changes to the cached metadata right away, so the list updates without waiting. */
@@ -205,26 +223,105 @@ function applyChanges(m: Metadata, changes: AssignmentChange[]): Metadata {
   return { ...m, assignments };
 }
 
+/** Stable per tenant, so callers can use these in effect and callback dependencies. */
 export function useMetadataMutations(tenantId: string) {
   const qc = useQueryClient();
-  const key = ['meta', tenantId];
-  const base = `/api/tenants/${tenantId}`;
-  const done = () => qc.invalidateQueries({ queryKey: key });
-  const call = async <T>(path: string, method: string, body?: unknown) => {
-    try { return await api<T>(`${base}${path}`, { method, body }); } finally { await done(); }
-  };
-  return {
-    createProject: (p: Omit<Project, 'id'>) => call<Project>('/projects', 'POST', p),
-    updateProject: (id: string, p: Partial<Omit<Project, 'id'>>) => call<Project>(`/projects/${id}`, 'PATCH', p),
-    deleteProject: (id: string) => call<void>(`/projects/${id}`, 'DELETE'),
-    createRule: (r: Omit<NamingRule, 'id' | 'priority'> & { priority?: number }) => call<NamingRule>('/rules', 'POST', r),
-    updateRule: (id: string, r: Partial<Omit<NamingRule, 'id'>>) => call<NamingRule>(`/rules/${id}`, 'PATCH', r),
-    deleteRule: (id: string) => call<void>(`/rules/${id}`, 'DELETE'),
-    importBackup: (backup: unknown) => call<Metadata>('/metadata/import', 'POST', backup),
-    /** Returns the changes that undo this one */
-    assign: async (changes: AssignmentChange[]) => {
-      qc.setQueryData<Metadata>(key, (m) => (m ? applyChanges(m, changes) : m));
-      return (await call<{ undo: AssignmentChange[] }>('/assignments', 'PUT', changes)).undo;
-    },
-  };
+  return useMemo(() => {
+    const key = ['meta', tenantId];
+    const base = `/api/tenants/${tenantId}`;
+    const call = async <T>(path: string, method: string, body?: unknown) => {
+      try { return await api<T>(`${base}${path}`, { method, body }); } finally { await qc.invalidateQueries({ queryKey: key }); }
+    };
+    return {
+      createProject: (p: Omit<Project, 'id'>) => call<Project>('/projects', 'POST', p),
+      updateProject: (id: string, p: Partial<Omit<Project, 'id'>>) => call<Project>(`/projects/${id}`, 'PATCH', p),
+      deleteProject: (id: string) => call<void>(`/projects/${id}`, 'DELETE'),
+      createRule: (r: Omit<NamingRule, 'id' | 'priority'> & { priority?: number }) => call<NamingRule>('/rules', 'POST', r),
+      updateRule: (id: string, r: Partial<Omit<NamingRule, 'id'>>) => call<NamingRule>(`/rules/${id}`, 'PATCH', r),
+      deleteRule: (id: string) => call<void>(`/rules/${id}`, 'DELETE'),
+      importBackup: (backup: unknown) => call<Metadata>('/metadata/import', 'POST', backup),
+      /** Returns the changes that undo this one */
+      assign: async (changes: AssignmentChange[]) => {
+        qc.setQueryData<Metadata>(key, (m) => (m ? applyChanges(m, changes) : m));
+        return (await call<{ undo: AssignmentChange[] }>('/assignments', 'PUT', changes)).undo;
+      },
+      /** Returns the changes that undo this one */
+      setDeprecated: async (changes: DeprecationChange[]) => {
+        qc.setQueryData<Metadata>(key, (m) => (m ? applyDeprecation(m, changes) : m));
+        return (await call<{ undo: DeprecationChange[] }>('/deprecated', 'PUT', changes)).undo;
+      },
+    };
+  }, [qc, tenantId]);
+}
+
+// ---- Health (background check per environment) ----
+
+export function useHealth(tenantId: string | undefined, envs: Environment[]) {
+  const results = useQueries({
+    queries: envs.map((e) => {
+      const url = `/api/tenants/${tenantId}/environments/${e.id}/health`;
+      return {
+        // Under 'cached' so the server's progress events refetch it
+        queryKey: ['cached', cacheKey.health(tenantId!, e.id)],
+        queryFn: () => api<EnvHealth>(url),
+        meta: { url },
+        staleTime: Infinity,
+      };
+    }),
+    combine: (rs) => rs.map((r) => r.data),
+  });
+  return useMemo(() => {
+    const byFlow = new Map<string, FlowHealth>();
+    let pending = 0;
+    let total = 0;
+    for (const h of results) {
+      if (!h) continue;
+      for (const [id, v] of Object.entries(h.byFlow)) byFlow.set(id, v);
+      pending += h.pending;
+      total += h.total;
+    }
+    return { byFlow, pending, total };
+  }, [results]);
+}
+
+// ---- Flow detail and run history ----
+
+const flowUrl = (tenantId: string, envId: string, flowId: string) => `/api/tenants/${tenantId}/environments/${envId}/flows/${flowId}`;
+
+export const useFlowDetail = (tenantId: string, envId: string, flowId: string) =>
+  useCached<FlowDetail>(cacheKey.flowDetail(tenantId, envId, flowId), flowUrl(tenantId, envId, flowId));
+
+export const useRuns = (tenantId: string, envId: string, flowId: string, enabled = true) =>
+  useCached<RunsPage>(enabled ? cacheKey.runs(tenantId, envId, flowId) : null, `${flowUrl(tenantId, envId, flowId)}/runs`);
+
+export const fetchMoreRuns = (tenantId: string, envId: string, flowId: string, next: string) =>
+  api<RunsPage>(`${flowUrl(tenantId, envId, flowId)}/runs?next=${encodeURIComponent(next)}`);
+
+export const useRunDetail = (tenantId: string, envId: string, flowId: string, runId: string | undefined) =>
+  useCached<RunDetail>(runId ? cacheKey.run(tenantId, envId, flowId, runId) : null, runId ? `${flowUrl(tenantId, envId, flowId)}/runs/${runId}` : null);
+
+/** Iterations of an action inside a loop; loaded when the action is opened. */
+export const useRepetitions = (tenantId: string, envId: string, flowId: string, runId: string, action: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['repetitions', tenantId, envId, flowId, runId, action],
+    queryFn: () => api<RunRepetition[]>(`${flowUrl(tenantId, envId, flowId)}/runs/${runId}/repetitions?${new URLSearchParams({ action })}`),
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+/** Inputs or outputs of one action (or one loop iteration of it); only loaded when asked for, kept for 5 minutes. */
+export function useRunIo(
+  tenantId: string, envId: string, flowId: string, runId: string,
+  action: { name: string; isTrigger?: boolean; repetition?: string }, kind: 'inputs' | 'outputs' | null,
+) {
+  const q = { action: action.name, kind: kind!, ...(action.isTrigger && { trigger: '1' }), ...(action.repetition && { repetition: action.repetition }) };
+  return useQuery({
+    queryKey: ['io', tenantId, envId, flowId, runId, action.name, action.repetition, kind],
+    queryFn: () => api<RunIo>(`${flowUrl(tenantId, envId, flowId)}/runs/${runId}/io?${new URLSearchParams(q)}`),
+    enabled: !!kind,
+    staleTime: 5 * 60_000,
+    gcTime: 5 * 60_000,
+    retry: false,
+  });
 }

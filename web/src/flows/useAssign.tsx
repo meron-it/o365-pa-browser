@@ -1,29 +1,41 @@
 import { useCallback } from 'react';
 import { Link, Toast, ToastTitle, useToastController } from '@fluentui/react-components';
-import type { AssignmentChange } from '@pab/shared';
+import type { AssignmentChange, DeprecationChange } from '@pab/shared';
 import { useMetadataMutations } from '../api.ts';
 import { TOASTER_ID } from '../util.ts';
 
-/** Changes flow projects and offers Undo in a toast for 10 seconds. */
-export function useAssign(tenantId: string) {
-  const { assign } = useMetadataMutations(tenantId);
+/**
+ * Wraps a change that returns its own undo: runs it, then offers Undo in a toast for 10 seconds.
+ * Failures show an error toast.
+ */
+function useUndoable<C>(apply: (changes: C[]) => Promise<C[]>, what: string) {
   const { dispatchToast, dismissToast } = useToastController(TOASTER_ID);
   return useCallback(
-    async (changes: AssignmentChange[], message: string) => {
+    async (changes: C[], message: string) => {
       if (changes.length === 0) return;
       try {
-        const undo = await assign(changes);
-        const toastId = `assign-${Date.now()}`;
+        const undo = await apply(changes);
+        const toastId = `undo-${Date.now()}`;
         dispatchToast(
           <Toast>
-            <ToastTitle action={<Link onClick={() => { dismissToast(toastId); void assign(undo); }}>Undo</Link>}>{message}</ToastTitle>
+            <ToastTitle action={<Link onClick={() => { dismissToast(toastId); void apply(undo); }}>Undo</Link>}>{message}</ToastTitle>
           </Toast>,
           { toastId, intent: 'success', timeout: 10_000 },
         );
       } catch (e) {
-        dispatchToast(<Toast><ToastTitle>Couldn't change the project: {(e as Error).message}</ToastTitle></Toast>, { intent: 'error' });
+        dispatchToast(<Toast><ToastTitle>Couldn't change {what}: {(e as Error).message}</ToastTitle></Toast>, { intent: 'error' });
       }
     },
-    [assign, dispatchToast, dismissToast],
+    [apply, what, dispatchToast, dismissToast],
   );
+}
+
+/** Changes flow projects, with Undo. */
+export function useAssign(tenantId: string) {
+  return useUndoable<AssignmentChange>(useMetadataMutations(tenantId).assign, 'the project');
+}
+
+/** Marks or unmarks flows as deprecated, with Undo. */
+export function useDeprecate(tenantId: string) {
+  return useUndoable<DeprecationChange>(useMetadataMutations(tenantId).setDeprecated, 'deprecation');
 }

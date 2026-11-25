@@ -10,6 +10,8 @@ import { EventBus, registerEvents } from './events.ts';
 import { PaClient } from './pa/client.ts';
 import { registerTenantRoutes } from './routes/tenants.ts';
 import { registerMetadataRoutes } from './routes/metadata.ts';
+import { registerFlowRoutes } from './routes/flows.ts';
+import { HealthJob } from './health.ts';
 import { MetadataRepo } from './metadata.ts';
 import { registerSecurity } from './security.ts';
 import { TenantRepo } from './tenants.ts';
@@ -22,6 +24,9 @@ export interface Ctx {
   client: PaClient;
   tenants: TenantRepo;
   metadata: MetadataRepo;
+  health: HealthJob;
+  /** Plain fetch for unauthenticated calls (run input/output links); injectable for tests */
+  fetchImpl: typeof fetch;
 }
 
 export interface AppOptions {
@@ -45,12 +50,14 @@ export async function buildApp(o: AppOptions): Promise<{ app: FastifyInstance; c
 
   const bus = new EventBus();
   const auth = o.auth ?? new Auth(o.msalCachePath);
+  const cache = new SwrCache(o.db, bus);
+  const client = new PaClient(auth, o.fetchImpl);
   const ctx: Ctx = {
-    db: o.db, bus, auth,
-    cache: new SwrCache(o.db, bus),
-    client: new PaClient(auth, o.fetchImpl),
+    db: o.db, bus, auth, cache, client,
+    fetchImpl: o.fetchImpl ?? fetch,
     tenants: new TenantRepo(o.db),
     metadata: new MetadataRepo(o.db),
+    health: new HealthJob(cache, bus, client),
   };
 
   registerSecurity(app, { token: o.sessionToken, port: o.port, extraOrigins: o.extraOrigins });
@@ -58,6 +65,7 @@ export async function buildApp(o: AppOptions): Promise<{ app: FastifyInstance; c
   app.get('/api/health', async () => ({ ok: true, dev: !o.serveWeb }));
   registerTenantRoutes(app, ctx);
   registerMetadataRoutes(app, ctx);
+  registerFlowRoutes(app, ctx);
 
   if (o.serveWeb && existsSync(WEB_DIST)) {
     await app.register(fastifyStatic, { root: WEB_DIST });

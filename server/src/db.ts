@@ -54,6 +54,16 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (tenant_id, flow_id)
   );
   `,
+  // Phase 4: per-flow local flags. Only "deprecated" for now; tags, notes and favourites can join it.
+  `
+  CREATE TABLE flow_meta (
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    flow_id TEXT NOT NULL,
+    deprecated_at TEXT,
+    deprecated_note TEXT,
+    PRIMARY KEY (tenant_id, flow_id)
+  );
+  `,
 ];
 
 export type DB = Database.Database;

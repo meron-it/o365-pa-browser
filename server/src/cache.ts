@@ -64,6 +64,17 @@ export class SwrCache {
 
   isRefreshing(key: string) { return this.inflight.has(key); }
 
+  /** What's stored for a key, without starting a refresh. */
+  peek<T>(key: string): { data: T; fetchedAt: string; error: string | null } | null {
+    const row = this.db.prepare('SELECT payload, fetched_at FROM cache WHERE key = ?').get(key) as Pick<Row, 'payload' | 'fetched_at'> | undefined;
+    const error = this.errors.get(key)?.message ?? null;
+    if (!row) return error ? { data: null as T, fetchedAt: '', error } : null;
+    return { data: JSON.parse(row.payload) as T, fetchedAt: row.fetched_at, error };
+  }
+
+  /** Time of the last failed refresh, if the latest attempt failed */
+  failedAt(key: string): number | undefined { return this.errors.get(key)?.at; }
+
   clearTenant(tenantId: string) {
     this.db.prepare('DELETE FROM cache WHERE tenant_id = ?').run(tenantId);
     for (const k of this.errors.keys()) if (k.includes(`:${tenantId}`)) this.errors.delete(k);

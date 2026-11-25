@@ -2,7 +2,7 @@
 // Nothing here is ever written back to Power Automate.
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { type AssignmentChange, type Metadata, type NamingRule, type Project, isValidPattern } from '@pab/shared';
+import { type AssignmentChange, type Deprecation, type DeprecationChange, type Metadata, type NamingRule, type Project, isValidPattern } from '@pab/shared';
 import type { DB } from './db.ts';
 
 const id = z.string().min(1).max(64);
@@ -16,6 +16,9 @@ export const rulePatch = ruleInput.partial();
 export const assignmentChanges = z.array(
   z.union([z.object({ flowId: id, auto: z.literal(true) }), z.object({ flowId: id, projectId: id.nullable() })]),
 ).max(5000);
+export const deprecationChanges = z.array(
+  z.object({ flowId: id, deprecated: z.boolean(), note: z.string().trim().max(1000).nullish(), at: z.string().datetime().optional() }),
+).max(5000);
 
 /** Export format; also accepted by import. Ids are kept so manual assignments stay linked. */
 export const metadataBackup = z.object({
@@ -23,6 +26,7 @@ export const metadataBackup = z.object({
   projects: z.array(projectInput.extend({ id })),
   rules: z.array(ruleInput.extend({ id })),
   assignments: z.record(id, id.nullable()),
+  deprecated: z.record(id, z.object({ at: z.string(), note: z.string().nullish() })).default({}),
 });
 export type MetadataBackup = z.infer<typeof metadataBackup>;
 
@@ -42,7 +46,7 @@ export class MetadataRepo {
     const assignments: Record<string, string | null> = {};
     for (const r of this.db.prepare('SELECT flow_id, project_id FROM flow_projects WHERE tenant_id = ?').all(tenantId) as { flow_id: string; project_id: string | null }[])
       assignments[r.flow_id] = r.project_id;
-    return { projects, rules, assignments };
+    return { projects, rules, assignments, deprecated: this.deprecated(tenantId) };
   }
 
   createProject(tenantId: string, p: z.infer<typeof projectInput>): Project {
@@ -112,9 +116,32 @@ export class MetadataRepo {
     return undo;
   }
 
+  /**
+   * Marks or unmarks flows as deprecated, and returns the changes that undo it. Marking an already
+   * deprecated flow only updates the note (the date stays).
+   */
+  deprecate(tenantId: string, changes: DeprecationChange[]): DeprecationChange[] {
+    const prev = this.deprecated(tenantId);
+    const now = new Date().toISOString();
+    const upsert = this.db.prepare(`INSERT INTO flow_meta (tenant_id, flow_id, deprecated_at, deprecated_note) VALUES (?, ?, ?, ?)
+      ON CONFLICT(tenant_id, flow_id) DO UPDATE SET deprecated_at = excluded.deprecated_at, deprecated_note = excluded.deprecated_note`);
+    const undo: DeprecationChange[] = [];
+    this.db.transaction(() => {
+      for (const c of changes) {
+        const before = prev[c.flowId];
+        undo.push(before ? { flowId: c.flowId, deprecated: true, note: before.note ?? null, at: before.at } : { flowId: c.flowId, deprecated: false });
+        if (c.deprecated) upsert.run(tenantId, c.flowId, c.at ?? before?.at ?? now, c.note === undefined ? before?.note ?? null : c.note);
+        else upsert.run(tenantId, c.flowId, null, null);
+      }
+      // Rows without any flag left are noise
+      this.db.prepare('DELETE FROM flow_meta WHERE tenant_id = ? AND deprecated_at IS NULL').run(tenantId);
+    })();
+    return undo;
+  }
+
   export(tenantId: string): MetadataBackup {
     const m = this.get(tenantId);
-    return { version: 1, projects: m.projects, rules: m.rules, assignments: m.assignments };
+    return { version: 1, projects: m.projects, rules: m.rules, assignments: m.assignments, deprecated: m.deprecated };
   }
 
   /** Replaces all metadata of the tenant. Rules and assignments to unknown projects are dropped. */
@@ -122,6 +149,7 @@ export class MetadataRepo {
     const ids = new Set(b.projects.map((p) => p.id));
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM flow_projects WHERE tenant_id = ?').run(tenantId);
+      this.db.prepare('DELETE FROM flow_meta WHERE tenant_id = ?').run(tenantId);
       this.db.prepare('DELETE FROM projects WHERE tenant_id = ?').run(tenantId);
       const ip = this.db.prepare('INSERT INTO projects (id, tenant_id, name, color, description) VALUES (?, ?, ?, ?, ?)');
       for (const p of b.projects) this.unique(() => ip.run(p.id, tenantId, p.name, p.color, p.description ?? null));
@@ -130,7 +158,17 @@ export class MetadataRepo {
       const ia = this.db.prepare('INSERT INTO flow_projects (tenant_id, flow_id, project_id) VALUES (?, ?, ?)');
       for (const [flowId, projectId] of Object.entries(b.assignments))
         if (projectId === null || ids.has(projectId)) ia.run(tenantId, flowId, projectId);
+      const idep = this.db.prepare('INSERT INTO flow_meta (tenant_id, flow_id, deprecated_at, deprecated_note) VALUES (?, ?, ?, ?)');
+      for (const [flowId, d] of Object.entries(b.deprecated)) idep.run(tenantId, flowId, d.at, d.note ?? null);
     })();
+  }
+
+  private deprecated(tenantId: string): Record<string, Deprecation> {
+    const out: Record<string, Deprecation> = {};
+    const rows = this.db.prepare('SELECT flow_id, deprecated_at, deprecated_note FROM flow_meta WHERE tenant_id = ? AND deprecated_at IS NOT NULL')
+      .all(tenantId) as { flow_id: string; deprecated_at: string; deprecated_note: string | null }[];
+    for (const r of rows) out[r.flow_id] = { at: r.deprecated_at, note: r.deprecated_note };
+    return out;
   }
 
   private hasProject(tenantId: string, projectId: string) {

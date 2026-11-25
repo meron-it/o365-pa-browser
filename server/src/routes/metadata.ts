@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { type Cached, type EnvSolutions, cacheKey } from '@pab/shared';
 import type { Ctx } from '../app.ts';
 import { TTL } from '../config.ts';
-import { assignmentChanges, metadataBackup, projectInput, projectPatch, ruleInput, rulePatch } from '../metadata.ts';
+import { assignmentChanges, deprecationChanges, metadataBackup, projectInput, projectPatch, ruleInput, rulePatch } from '../metadata.ts';
 import { fetchEnvironments } from '../pa/environments.ts';
 import { fetchSolutions } from '../pa/solutions.ts';
 import { ENV_ID, badRequest, notFound, tenantGuard } from './common.ts';
@@ -42,6 +42,10 @@ export function registerMetadataRoutes(app: FastifyInstance, ctx: Ctx) {
   /** Body: AssignmentChange[]. Answers with the changes that undo it. */
   app.put('/api/tenants/:id/assignments', withTenant((t, req, reply) =>
     write(reply, () => ({ undo: metadata.assign(t.id, assignmentChanges.parse(req.body)) }))));
+
+  /** Body: DeprecationChange[]. Answers with the changes that undo it. */
+  app.put('/api/tenants/:id/deprecated', withTenant((t, req, reply) =>
+    write(reply, () => ({ undo: metadata.deprecate(t.id, deprecationChanges.parse(req.body)) }))));
 
   app.get('/api/tenants/:id/metadata/export', withTenant((t, _req, reply) => {
     const date = new Date().toISOString().slice(0, 10);

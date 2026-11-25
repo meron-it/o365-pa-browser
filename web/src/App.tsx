@@ -41,7 +41,7 @@ export function App() {
         <Route path="/" element={<Home />} />
         <Route path="/settings/tenants" element={<Shell><TenantsPage /></Shell>} />
         <Route path="/t/:tenantId/environments" element={<TenantShell><EnvironmentsPage /></TenantShell>} />
-        <Route path="/t/:tenantId/flows" element={<TenantShell><FlowsPage /></TenantShell>} />
+        <Route path="/t/:tenantId/flows/:envId?/:flowId?/:tab?/:runId?" element={<TenantShell><FlowsPage /></TenantShell>} />
         <Route path="/t/:tenantId" element={<Navigate to="flows" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

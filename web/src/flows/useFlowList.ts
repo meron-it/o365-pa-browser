@@ -1,9 +1,16 @@
 import { useMemo } from 'react';
 import MiniSearch from 'minisearch';
-import { type Environment, type FlowSummary, type Metadata, type Project, type ProjectSource, type SolutionRef, compileRules, resolveProject } from '@pab/shared';
+import {
+  type Deprecation, type Environment, type FlowHealth, type FlowSummary, type Metadata, type Project, type ProjectSource, type SolutionRef,
+  compileRules, resolveProject,
+} from '@pab/shared';
 import type { FlowSolutions } from '../api.ts';
 import { type FlowFilters, NO_PROJECT, NO_SOLUTION, type SortKey } from './filters.ts';
 import { type TriggerKind, triggerKind, triggerLabel } from './trigger.ts';
+
+/** Health as shown in the list: suspension wins over run results; 'unchecked' until the background check got to it */
+export type RowHealth = 'failing' | 'suspended' | 'warning' | 'unknown' | 'unchecked' | 'no-runs' | 'ok';
+export const ROW_HEALTH: RowHealth[] = ['failing', 'suspended', 'warning', 'unknown', 'unchecked', 'no-runs', 'ok'];
 
 export interface FlowRow extends FlowSummary {
   key: string;
@@ -13,6 +20,9 @@ export interface FlowRow extends FlowSummary {
   project: Project | null;
   projectSource: ProjectSource | null;
   solutions: SolutionRef[];
+  rowHealth: RowHealth;
+  health: FlowHealth | null;
+  deprecated: Deprecation | null;
 }
 
 const STATE_ORDER: Record<string, number> = { Suspended: 0, Started: 1, Stopped: 2 };
@@ -25,6 +35,7 @@ const compare: Record<SortKey, (a: FlowRow, b: FlowRow) => number> = {
   project: (a, b) => textOrLast(a.project?.name, b.project?.name),
   env: (a, b) => text(a.envName, b.envName),
   state: (a, b) => (STATE_ORDER[a.state] ?? 9) - (STATE_ORDER[b.state] ?? 9),
+  health: (a, b) => ROW_HEALTH.indexOf(a.rowHealth) - ROW_HEALTH.indexOf(b.rowHealth),
   trigger: (a, b) => text(a.triggerText, b.triggerText),
   solution: (a, b) => textOrLast(a.solutions[0]?.name, b.solutions[0]?.name),
   modified: (a, b) => (a.lastModifiedTime ?? '').localeCompare(b.lastModifiedTime ?? ''),
@@ -42,13 +53,16 @@ const SEARCH_FIELDS: Record<string, (r: FlowRow) => string> = {
 };
 
 /** Joins flows with environments, projects and solutions, then search -> filter -> sort. Also returns the values available per filter. */
-export function useFlowList(flows: FlowSummary[], envs: Environment[], meta: Metadata, sols: FlowSolutions, f: FlowFilters) {
+export function useFlowList(
+  flows: FlowSummary[], envs: Environment[], meta: Metadata, sols: FlowSolutions, health: Map<string, FlowHealth>, f: FlowFilters,
+) {
   const rows = useMemo<FlowRow[]>(() => {
     const envName = new Map(envs.map((e) => [e.id, e.name]));
     const projects = new Map(meta.projects.map((p) => [p.id, p]));
     const rules = compileRules(meta.rules);
     return flows.map((x) => {
       const r = resolveProject(x, meta, rules);
+      const h = health.get(x.id) ?? null;
       return {
         ...x,
         key: `${x.envId}/${x.id}`,
@@ -58,9 +72,12 @@ export function useFlowList(flows: FlowSummary[], envs: Environment[], meta: Met
         project: (r.projectId && projects.get(r.projectId)) || null,
         projectSource: r.source,
         solutions: (x.workflowEntityId && sols.byWorkflow.get(x.workflowEntityId)) || [],
+        rowHealth: x.state === 'Suspended' ? 'suspended' : h?.status ?? 'unchecked',
+        health: h,
+        deprecated: meta.deprecated[x.id] ?? null,
       };
     });
-  }, [flows, envs, meta, sols]);
+  }, [flows, envs, meta, sols, health]);
 
   const index = useMemo(() => {
     const ms = new MiniSearch<FlowRow>({
@@ -80,7 +97,11 @@ export function useFlowList(flows: FlowSummary[], envs: Environment[], meta: Met
     const triggers = new Map<TriggerKind, number>();
     const solutions = new Map<string, number>();
     const projects = new Map<string, number>();
+    const healths = new Map<RowHealth, number>();
+    let deprecated = 0;
     for (const r of rows) {
+      count(healths, r.rowHealth);
+      if (r.deprecated) deprecated++;
       for (const c of r.connectors) count(connectors, c.displayName);
       count(states, r.state);
       count(triggers, r.triggerKind);
@@ -89,7 +110,7 @@ export function useFlowList(flows: FlowSummary[], envs: Environment[], meta: Met
       count(projects, r.project?.id ?? NO_PROJECT);
     }
     const sorted = <K extends string>(m: Map<K, number>) => [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    return { connectors: sorted(connectors), states: sorted(states), triggers: sorted(triggers), solutions, projects };
+    return { connectors: sorted(connectors), states: sorted(states), triggers: sorted(triggers), solutions, projects, healths, deprecated };
   }, [rows]);
 
   const visible = useMemo(() => {
@@ -103,6 +124,8 @@ export function useFlowList(flows: FlowSummary[], envs: Environment[], meta: Met
         (!f.project || (r.project?.id ?? NO_PROJECT) === f.project) &&
         inList(f.env, r.envId) &&
         inList(f.state, r.state) &&
+        inList(f.health, r.rowHealth) &&
+        (f.deprecated === '' || (f.deprecated === 'only') === !!r.deprecated) &&
         inList(f.trigger, r.triggerKind) &&
         (f.connector.length === 0 || r.connectors.some((c) => f.connector.includes(c.displayName))) &&
         (f.solution.length === 0 || (r.solutions.length === 0 ? f.solution.includes(NO_SOLUTION) : r.solutions.some((s) => f.solution.includes(s.id)))) &&

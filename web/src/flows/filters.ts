@@ -5,8 +5,10 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-export type SortKey = 'name' | 'project' | 'env' | 'state' | 'trigger' | 'solution' | 'modified' | 'owner';
+export type SortKey = 'name' | 'project' | 'env' | 'state' | 'health' | 'trigger' | 'solution' | 'modified' | 'owner';
 export type Owner = 'all' | 'mine' | 'shared';
+/** '' = show deprecated flows (marked), 'hide' = leave them out, 'only' = only deprecated */
+export type DeprecatedMode = '' | 'hide' | 'only';
 
 export interface FlowFilters {
   q: string;
@@ -16,6 +18,9 @@ export interface FlowFilters {
   connector: string[];
   /** Solution ids, or NO_SOLUTION */
   solution: string[];
+  /** Row health values (see RowHealth) */
+  health: string[];
+  deprecated: DeprecatedMode;
   /** '' = all, NO_PROJECT = unassigned, otherwise a project id. Set from the project sidebar. */
   project: string;
   owner: Owner;
@@ -29,11 +34,12 @@ export const NO_PROJECT = '_none';
 export const NO_SOLUTION = '_none';
 
 export const DEFAULT_FILTERS: FlowFilters = {
-  q: '', env: [], state: [], trigger: [], connector: [], solution: [], project: '', owner: 'all', modified: '', sort: 'modified', dir: 'desc',
+  q: '', env: [], state: [], trigger: [], connector: [], solution: [], health: [], deprecated: '', project: '', owner: 'all', modified: '',
+  sort: 'modified', dir: 'desc',
 };
 
-const LIST_KEYS = ['env', 'state', 'trigger', 'connector', 'solution'] as const;
-const SORT_KEYS: SortKey[] = ['name', 'project', 'env', 'state', 'trigger', 'solution', 'modified', 'owner'];
+const LIST_KEYS = ['env', 'state', 'trigger', 'connector', 'solution', 'health'] as const;
+const SORT_KEYS: SortKey[] = ['name', 'project', 'env', 'state', 'health', 'trigger', 'solution', 'modified', 'owner'];
 
 export function parseFilters(p: URLSearchParams): FlowFilters {
   const list = (k: string) => p.getAll(k).filter(Boolean);
@@ -46,6 +52,8 @@ export function parseFilters(p: URLSearchParams): FlowFilters {
     trigger: list('trigger'),
     connector: list('connector'),
     solution: list('solution'),
+    health: list('health'),
+    deprecated: p.get('deprecated') === 'hide' || p.get('deprecated') === 'only' ? (p.get('deprecated') as DeprecatedMode) : '',
     project: p.get('project') ?? '',
     owner: owner === 'mine' || owner === 'shared' ? owner : 'all',
     modified: /^\d+$/.test(p.get('modified') ?? '') ? p.get('modified')! : '',
@@ -60,6 +68,7 @@ export function serializeFilters(f: FlowFilters): URLSearchParams {
   if (f.q) p.set('q', f.q);
   for (const k of LIST_KEYS) for (const v of f[k]) p.append(k, v);
   if (f.project) p.set('project', f.project);
+  if (f.deprecated) p.set('deprecated', f.deprecated);
   if (f.owner !== 'all') p.set('owner', f.owner);
   if (f.modified) p.set('modified', f.modified);
   if (f.sort !== DEFAULT_FILTERS.sort) p.set('sort', f.sort);
@@ -68,7 +77,8 @@ export function serializeFilters(f: FlowFilters): URLSearchParams {
 }
 
 export const activeFilterCount = (f: FlowFilters) =>
-  f.env.length + f.state.length + f.trigger.length + f.connector.length + f.solution.length + (f.owner !== 'all' ? 1 : 0) + (f.modified ? 1 : 0);
+  f.env.length + f.state.length + f.trigger.length + f.connector.length + f.solution.length + f.health.length +
+  (f.owner !== 'all' ? 1 : 0) + (f.modified ? 1 : 0) + (f.deprecated ? 1 : 0);
 
 const storageKey = (tenantId: string) => `pab:flowFilters:${tenantId}`;
 const store = {

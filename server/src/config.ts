@@ -23,4 +23,12 @@ export const TTL = {
   environments: 24 * 60 * 60,
   flows: 30 * 60,
   solutions: 60 * 60,
+  flowDetail: 5 * 60,
+  /** Run history shown in the detail panel: at most 5 minutes old */
+  runs: 5 * 60,
+  /** A finished run doesn't change; a running one is re-read every minute */
+  runFinished: 24 * 60 * 60,
+  runActive: 60,
+  /** The background health check re-reads a flow's runs when they're older than this */
+  healthRecheck: 30 * 60,
 };

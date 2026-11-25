@@ -1,0 +1,96 @@
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { type Environment, type RunDetail, type Tenant, cacheKey } from '@pab/shared';
+import type { Ctx } from '../app.ts';
+import { TTL } from '../config.ts';
+import { fetchFlowDetail } from '../pa/detail.ts';
+import { PaApiError } from '../pa/client.ts';
+import { fetchRepetitions, fetchRunDetail, fetchRunIo, fetchRunsPage } from '../pa/runs.ts';
+import { ENV_ID, tenantGuard } from './common.ts';
+
+const RUN_ID = /^[A-Za-z0-9]+$/;
+const REPETITION = /^\d{1,12}$/;
+const ACTIVE = new Set(['Running', 'Waiting']);
+
+type FlowParams = { envId: string; flowId: string };
+type RunParams = FlowParams & { runId: string };
+
+/** Flow detail, run history (detail panel) and per-environment health. */
+export function registerFlowRoutes(app: FastifyInstance, ctx: Ctx) {
+  const { tenants, auth, cache, client, health, fetchImpl } = ctx;
+  const withTenant = tenantGuard(tenants);
+
+  /** Validates the ids in the path; answers 400 and returns false when one is malformed */
+  const valid = (reply: FastifyReply, p: Partial<RunParams>) => {
+    const ok = (!p.envId || ENV_ID.test(p.envId)) && (!p.flowId || ENV_ID.test(p.flowId)) && (!p.runId || RUN_ID.test(p.runId));
+    if (!ok) void reply.code(400).send({ error: 'Invalid id' });
+    return ok;
+  };
+  /** Errors from a direct (uncached) Power Automate call keep their status */
+  const direct = async <T>(reply: FastifyReply, fn: () => Promise<T>) => {
+    try { return await fn(); } catch (e) {
+      const status = e instanceof PaApiError && e.status >= 400 && e.status < 600 ? e.status : 502;
+      return reply.code(status).send({ error: (e as Error).message });
+    }
+  };
+
+  app.get('/api/tenants/:id/environments/:envId/flows/:flowId', withTenant<{ refresh?: string }, FlowParams>((t, req, reply) => {
+    const { envId, flowId } = req.params;
+    if (!valid(reply, req.params)) return;
+    return cache.get({
+      key: cacheKey.flowDetail(t.id, envId, flowId), tenantId: t.id, ttl: TTL.flowDetail, force: req.query.refresh === '1',
+      fetch: () => {
+        const envs = cache.peek<Environment[]>(cacheKey.environments(t.id))?.data;
+        return fetchFlowDetail(client, auth, t, envId, flowId, envs?.find((e) => e.id === envId)?.dataverseUrl ?? null);
+      },
+    });
+  }));
+
+  // First page is cached (it also feeds health). ?next=<token> reads further pages directly.
+  app.get('/api/tenants/:id/environments/:envId/flows/:flowId/runs', withTenant<{ refresh?: string; next?: string }, FlowParams>((t, req, reply) => {
+    const { envId, flowId } = req.params;
+    if (!valid(reply, req.params)) return;
+    if (req.query.next) return direct(reply, () => fetchRunsPage(client, t, envId, flowId, { next: req.query.next }));
+    return cache.get({
+      key: cacheKey.runs(t.id, envId, flowId), tenantId: t.id, ttl: TTL.runs, force: req.query.refresh === '1',
+      fetch: () => fetchRunsPage(client, t, envId, flowId),
+    });
+  }));
+
+  app.get('/api/tenants/:id/environments/:envId/flows/:flowId/runs/:runId', withTenant<{ refresh?: string }, RunParams>((t, req, reply) => {
+    const { envId, flowId, runId } = req.params;
+    if (!valid(reply, req.params)) return;
+    const key = cacheKey.run(t.id, envId, flowId, runId);
+    const prev = cache.peek<RunDetail>(key)?.data;
+    return cache.get({
+      key, tenantId: t.id, force: req.query.refresh === '1',
+      ttl: prev && !ACTIVE.has(prev.run.status) ? TTL.runFinished : TTL.runActive,
+      fetch: () => fetchRunDetail(client, t, envId, flowId, runId),
+    });
+  }));
+
+  // Inputs/outputs are fetched on demand and not stored.
+  app.get('/api/tenants/:id/environments/:envId/flows/:flowId/runs/:runId/io',
+    withTenant<{ action?: string; trigger?: string; kind?: string; repetition?: string }, RunParams>((t: Tenant, req, reply) => {
+      const { envId, flowId, runId } = req.params;
+      const { action, trigger, kind, repetition } = req.query;
+      if (!valid(reply, req.params)) return;
+      if (!action || action.length > 200 || (kind !== 'inputs' && kind !== 'outputs')) return reply.code(400).send({ error: 'action and kind=inputs|outputs are required' });
+      if (repetition !== undefined && !REPETITION.test(repetition)) return reply.code(400).send({ error: 'Invalid repetition' });
+      return direct(reply, () => fetchRunIo(client, t, envId, flowId, runId, { name: action, isTrigger: trigger === '1', repetition }, kind, fetchImpl));
+    }));
+
+  // Iterations of an action inside a loop (their inputs/outputs aren't on the action itself)
+  app.get('/api/tenants/:id/environments/:envId/flows/:flowId/runs/:runId/repetitions',
+    withTenant<{ action?: string }, RunParams>((t: Tenant, req, reply) => {
+      const { envId, flowId, runId } = req.params;
+      const { action } = req.query;
+      if (!valid(reply, req.params)) return;
+      if (!action || action.length > 200) return reply.code(400).send({ error: 'action is required' });
+      return direct(reply, () => fetchRepetitions(client, t, envId, flowId, runId, action));
+    }));
+
+  app.get('/api/tenants/:id/environments/:envId/health', withTenant<unknown, { envId: string }>((t, req, reply) => {
+    if (!valid(reply, req.params)) return;
+    return health.summary(t, req.params.envId);
+  }));
+}

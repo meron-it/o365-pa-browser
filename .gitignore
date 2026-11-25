@@ -4,3 +4,4 @@ spike/out/
 .env
 web/dist/
 .claude/settings.local.json
+.flowagent/

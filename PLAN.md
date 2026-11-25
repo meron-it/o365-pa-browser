@@ -379,8 +379,9 @@ Owned + shared merge, paging, throttling, cache layer, SSE, refresh indicator, v
 **Phase 3: Projects, metadata and solutions (2–3 days)** ✅ done, except: drag and drop, group-by-project, the "Add flows" picker on a project page, and rules that create projects from a capture group. Multi-select plus the Unassigned view cover adding flows for now.
 Naming rules with live preview, project sidebar, add/remove UX (multi-select action bar, drag and drop, chip combobox, "Add flows" picker, undo), manual exclusions, group-by-project, unassigned/linter view, JSON backup export/import. Solution membership from Dataverse, solution badge/column/filter and open-solution icon button.
 
-**Phase 4: Detail, health and run history (2–3 days)**
+**Phase 4: Detail, health and run history (2–3 days)** ✅ built; run, action and input/output shapes are covered by fixture tests but not yet checked against real runs (the Meron sandbox flows have none).
 Detail panel, connections, health background job, runs list, action tree, lazy inputs/outputs, 5-minute cache.
+Also added: a local "deprecated" flag with a note per flow (panel switch, bulk action, filter, Undo), and connection status for solution flows resolved through Dataverse connection references (an unbound reference shows as an error).
 
 **Phase 4b: SharePoint site extraction (1–2 days)**
 Definition walker, site/list parsing for both definition formats, environment variable resolution, domain trimming, scan buttons, site column/filter/group-by, Sites view. Unit tests against a handful of real (anonymised) definitions collected in Phase 0.

@@ -76,3 +76,10 @@ Write calls are slow (3–7 s). The UI should update the row straight away (mark
 
 Once the app exists, connecting it to DKBUZA only reads data (list, detail, runs). The DKBUZA tenant should start in **read-only mode**, so rename, copy, create and on/off are switched off until you turn them on yourself.
 - Deep links (`08`), in a browser signed in to the right account.
+
+## Run data (checked 2026-11-25 against a real run in the Meron sandbox)
+
+- `inputsLink`/`outputsLink` point at the environment's own host, `<env id without dashes, dot before the last 2 chars>.environment.api.powerplatformusercontent.com`, not `*.logic.azure.com`.
+- Actions inside a Foreach have no links and no `repetitionCount` in `/runs/{run}/actions`. Their data is per iteration under `/actions/{name}/repetitions` (each with `repetitionIndexes` and its own links). The loop action itself returns 0 repetitions.
+- Skipped actions carry `code` `ActionBranchingConditionNotSatisfied` / `ActionDependencyFailed`; succeeded actions often have `code: NotSpecified`.
+- Probe: `spike/09-run-io.mjs`.

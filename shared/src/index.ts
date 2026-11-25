@@ -108,7 +108,132 @@ export const cacheKey = {
   environments: (tenantId: string) => `environments:${tenantId}`,
   flows: (tenantId: string, envId: string) => `flows:${tenantId}:${envId}`,
   solutions: (tenantId: string, envId: string) => `solutions:${tenantId}:${envId}`,
+  flowDetail: (tenantId: string, envId: string, flowId: string) => `flow:${tenantId}:${envId}:${flowId}`,
+  /** Latest runs of a flow (first page). Also the input for health. */
+  runs: (tenantId: string, envId: string, flowId: string) => `runs:${tenantId}:${envId}:${flowId}`,
+  run: (tenantId: string, envId: string, flowId: string, runId: string) => `run:${tenantId}:${envId}:${flowId}:${runId}`,
+  health: (tenantId: string, envId: string) => `health:${tenantId}:${envId}`,
 };
+
+/** Keys refreshed by background work: no toasts or header spinner for these. */
+export const isBackgroundKey = (key: string) => key.startsWith('runs:');
+
+// ---- Detail, runs and health ----
+
+export interface ConnectionRef {
+  /** Key in the flow's connectionReferences, e.g. "shared_sharepointonline" */
+  key: string;
+  apiName: string;
+  displayName: string;
+  connectionName?: string | null;
+  /** Dataverse connection reference (logical name) for solution flows */
+  connectionReference?: string | null;
+  /** "Embedded" (the flow's own connection) or "Invoker" (run-only user's connection) */
+  source?: string | null;
+  status: 'Connected' | 'Error' | 'Unknown';
+  statusMessage?: string | null;
+}
+
+export interface Recurrence {
+  frequency: string;
+  interval: number;
+  startTime?: string | null;
+  timeZone?: string | null;
+}
+
+export interface FlowDetail extends FlowSummary {
+  definition: unknown;
+  connections: ConnectionRef[];
+  recurrence?: Recurrence | null;
+  /** Could not read connection statuses (e.g. connections owned by someone else) */
+  connectionsError?: string | null;
+}
+
+export type RunStatus = 'Succeeded' | 'Failed' | 'Running' | 'Cancelled' | 'Skipped' | 'Waiting' | 'TimedOut' | 'Aborted' | string;
+
+export interface RunSummary {
+  id: string;
+  status: RunStatus;
+  startTime: string;
+  endTime?: string | null;
+  triggerName?: string | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+}
+
+export interface RunsPage {
+  runs: RunSummary[];
+  /** Opaque token for the next page */
+  next?: string | null;
+}
+
+export interface RunAction {
+  name: string;
+  isTrigger?: boolean;
+  status: RunStatus;
+  startTime?: string | null;
+  endTime?: string | null;
+  code?: string | null;
+  errorMessage?: string | null;
+  hasInputs: boolean;
+  hasOutputs: boolean;
+  repetitionCount?: number | null;
+}
+
+export interface RunDetail {
+  run: RunSummary;
+  actions: RunAction[];
+}
+
+/** One iteration of an action inside a loop (Foreach/Until) */
+export interface RunRepetition {
+  /** Repetition id, e.g. "000002" */
+  name: string;
+  status: RunStatus;
+  /** Item index per enclosing loop, outermost first */
+  indexes: number[];
+  errorMessage?: string | null;
+  hasInputs: boolean;
+  hasOutputs: boolean;
+}
+
+export interface RunIo {
+  /** Parsed JSON when the content is JSON, otherwise text */
+  content: unknown;
+  size: number;
+  truncated: boolean;
+}
+
+export type HealthStatus = 'ok' | 'warning' | 'failing' | 'no-runs' | 'unknown';
+
+export interface FlowHealth {
+  status: HealthStatus;
+  /** Runs looked at (the latest HEALTH_RUNS) and how many failed */
+  total: number;
+  failed: number;
+  lastRunAt?: string | null;
+  lastStatus?: RunStatus | null;
+  checkedAt?: string | null;
+  error?: string | null;
+}
+
+export interface EnvHealth {
+  byFlow: Record<string, FlowHealth>;
+  /** Flows not checked yet (or due for a re-check) */
+  pending: number;
+  total: number;
+}
+
+export const HEALTH_RUNS = 10;
+
+/** OK / warning (some failures) / failing (latest run failed) / no runs, from the latest runs */
+export function healthFromRuns(runs: RunSummary[], checkedAt: string | null): FlowHealth {
+  const recent = runs.filter((r) => r.status !== 'Running' && r.status !== 'Waiting').slice(0, HEALTH_RUNS);
+  const failed = recent.filter((r) => r.status === 'Failed' || r.status === 'TimedOut').length;
+  const last = runs[0];
+  const status: HealthStatus = recent.length === 0 ? 'no-runs' : failed === 0 ? 'ok' : recent[0]!.status === 'Failed' || recent[0]!.status === 'TimedOut' ? 'failing' : 'warning';
+  return { status, total: recent.length, failed, lastRunAt: last?.startTime ?? null, lastStatus: last?.status ?? null, checkedAt };
+}
 
 // ---- Solutions (Dataverse) ----
 
@@ -144,9 +269,25 @@ export interface NamingRule {
   priority: number;
 }
 
+export interface Deprecation {
+  at: string;
+  note?: string | null;
+}
+
+/** Mark (or unmark, deprecated: false) flows as deprecated. Local metadata only. */
+export interface DeprecationChange {
+  flowId: string;
+  deprecated: boolean;
+  note?: string | null;
+  /** Date it was deprecated; only set by undo, to restore the original date */
+  at?: string;
+}
+
 export interface Metadata {
   projects: Project[];
   rules: NamingRule[];
+  /** Flows marked deprecated, by flow id */
+  deprecated: Record<string, Deprecation>;
   /** Manual assignments by flow id. null = manually removed from projects: rules no longer apply to it. */
   assignments: Record<string, string | null>;
 }
@@ -185,3 +326,4 @@ export function resolveProject(
 export function isValidPattern(pattern: string): boolean {
   try { new RegExp(pattern, 'i'); return pattern.length > 0; } catch { return false; }
 }
+export * from './actionTree.ts';

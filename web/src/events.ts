@@ -4,7 +4,7 @@
 // - auth-changed   -> refetch auth status and cached data for that tenant
 import { useEffect, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ServerEvent } from '@pab/shared';
+import { type ServerEvent, isBackgroundKey } from '@pab/shared';
 
 type Listener = () => void;
 const refreshing = new Set<string>();
@@ -37,6 +37,11 @@ export function useServerEvents(onFailure?: (key: string, error: string) => void
     es.onerror = () => publish(false);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data) as ServerEvent;
+      // Background refreshes (health checks) only update their data: no spinner, no toasts
+      if ('key' in e && isBackgroundKey(e.key)) {
+        if (e.type !== 'refresh-started') void qc.invalidateQueries({ queryKey: ['cached', e.key] });
+        return;
+      }
       switch (e.type) {
         case 'refresh-started':
           refreshing.add(e.key);
