@@ -207,6 +207,8 @@ export interface RunsPage {
   runs: RunSummary[];
   /** Opaque token for the next page */
   next?: string | null;
+  /** Newest run start this app has seen for the flow, kept across checks after it leaves the 28-day history */
+  lastKnownRunAt?: string | null;
 }
 
 export interface RunAction {
@@ -246,7 +248,11 @@ export interface RunIo {
   truncated: boolean;
 }
 
-export type HealthStatus = 'ok' | 'warning' | 'failing' | 'no-runs' | 'unknown';
+/** 'idle': no run for IDLE_DAYS, as far as this app has seen (connections may need signing in again) */
+export type HealthStatus = 'ok' | 'warning' | 'failing' | 'idle' | 'no-runs' | 'unknown';
+
+/** Statuses "Check health → Unhealthy only" rechecks */
+export const UNHEALTHY: HealthStatus[] = ['failing', 'warning', 'idle', 'unknown'];
 
 export interface FlowHealth {
   status: HealthStatus;
@@ -254,6 +260,8 @@ export interface FlowHealth {
   total: number;
   failed: number;
   lastRunAt?: string | null;
+  /** See RunsPage.lastKnownRunAt */
+  lastKnownRunAt?: string | null;
   lastStatus?: RunStatus | null;
   checkedAt?: string | null;
   error?: string | null;
@@ -268,14 +276,21 @@ export interface EnvHealth {
 }
 
 export const HEALTH_RUNS = 10;
+/** Power Automate keeps run history this long, so "no runs" only covers these days */
+export const RUN_HISTORY_DAYS = 28;
+/** Sign-ins of connections unused this long tend to expire */
+export const IDLE_DAYS = 90;
 
-/** OK / warning (some failures) / failing (latest run failed) / no runs, from the latest runs */
-export function healthFromRuns(runs: RunSummary[], checkedAt: string | null): FlowHealth {
+/** OK / warning (some failures) / failing (latest run failed) / idle (last seen run IDLE_DAYS ago) / no runs, from the latest runs */
+export function healthFromRuns(runs: RunSummary[], checkedAt: string | null, lastKnownRunAt: string | null = null, now = Date.now()): FlowHealth {
   const recent = runs.filter((r) => r.status !== 'Running' && r.status !== 'Waiting').slice(0, HEALTH_RUNS);
   const failed = recent.filter((r) => r.status === 'Failed' || r.status === 'TimedOut').length;
   const last = runs[0];
-  const status: HealthStatus = recent.length === 0 ? 'no-runs' : failed === 0 ? 'ok' : recent[0]!.status === 'Failed' || recent[0]!.status === 'TimedOut' ? 'failing' : 'warning';
-  return { status, total: recent.length, failed, lastRunAt: last?.startTime ?? null, lastStatus: last?.status ?? null, checkedAt };
+  const lastKnown = last?.startTime ?? lastKnownRunAt;
+  const idle = !!lastKnown && now - Date.parse(lastKnown) >= IDLE_DAYS * 86_400_000;
+  const status: HealthStatus = recent.length === 0 ? (idle ? 'idle' : 'no-runs')
+    : failed === 0 ? 'ok' : recent[0]!.status === 'Failed' || recent[0]!.status === 'TimedOut' ? 'failing' : 'warning';
+  return { status, total: recent.length, failed, lastRunAt: last?.startTime ?? null, lastKnownRunAt: lastKnown, lastStatus: last?.status ?? null, checkedAt };
 }
 
 // ---- Solutions (Dataverse) ----

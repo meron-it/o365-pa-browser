@@ -2,8 +2,8 @@
 import {
   Badge, Button, Menu, MenuItemLink, MenuList, MenuPopover, MenuTrigger, Spinner, Tooltip, makeStyles, tokens,
 } from '@fluentui/react-components';
-import { BoxRegular, PinRegular } from '@fluentui/react-icons';
-import { type Deprecation, type Metadata, type RunStatus, type SolutionRef, cacheKey } from '@pab/shared';
+import { BoxRegular, HeartPulseRegular, PinRegular } from '@fluentui/react-icons';
+import { type Deprecation, IDLE_DAYS, type Metadata, RUN_HISTORY_DAYS, type RunStatus, type SolutionRef, cacheKey } from '@pab/shared';
 import { recheckHealth } from '../api.ts';
 import { useRefreshState } from '../events.ts';
 import { formatDate, portal, timeAgo } from '../util.ts';
@@ -34,7 +34,7 @@ export function StateBadge({ r }: { r: Pick<FlowRow, 'state' | 'suspensionReason
 }
 
 export const HEALTH_LABEL: Record<RowHealth, string> = {
-  failing: 'Failing', suspended: 'Suspended', warning: 'Warning', unknown: 'Unknown', unchecked: 'Not checked', 'no-runs': 'No runs', ok: 'OK',
+  failing: 'Failing', suspended: 'Suspended', warning: 'Warning', idle: 'Idle 90d+', unknown: 'Unknown', unchecked: 'Not checked', 'no-runs': 'No runs', ok: 'OK',
 };
 
 function healthTip(r: Pick<FlowRow, 'rowHealth' | 'health' | 'suspensionReason'>) {
@@ -42,20 +42,26 @@ function healthTip(r: Pick<FlowRow, 'rowHealth' | 'health' | 'suspensionReason'>
   switch (r.rowHealth) {
     case 'suspended': return `Suspended${r.suspensionReason ? `: ${r.suspensionReason}` : ''}`;
     case 'unchecked': return 'Not checked yet';
-    case 'no-runs': return `No runs in the history${h ? ` · checked ${timeAgo(h.checkedAt)}` : ''}`;
+    case 'no-runs': return `No runs in the last ${RUN_HISTORY_DAYS} days (all the run history Power Automate keeps)${h?.lastKnownRunAt ? ` · last run seen ${timeAgo(h.lastKnownRunAt)}` : ''}${h ? ` · checked ${timeAgo(h.checkedAt)}` : ''}`;
+    case 'idle': return `No run for ${IDLE_DAYS}+ days: last run seen ${h?.lastKnownRunAt ? `${formatDate(h.lastKnownRunAt)} (${timeAgo(h.lastKnownRunAt)})` : 'long ago'}. Its connections may need signing in again before it works${h ? ` · checked ${timeAgo(h.checkedAt)}` : ''}`;
     case 'unknown': return `Couldn't read runs${h?.error ? `: ${h.error}` : ''}`;
     default:
       return h ? `${h.failed} of the last ${h.total} runs failed${h.lastRunAt ? ` · last run ${timeAgo(h.lastRunAt)} (${h.lastStatus})` : ''} · checked ${timeAgo(h.checkedAt)}` : HEALTH_LABEL[r.rowHealth];
   }
 }
 
+/** Whether a health recheck of this flow is running, and a callback that starts one */
+function useRecheck(tenantId: string, envId: string, flowId: string) {
+  const checking = useRefreshState().rechecks.includes(cacheKey.runs(tenantId, envId, flowId));
+  return { checking, recheck: () => void recheckHealth(tenantId, envId, flowId).catch(() => {}) };
+}
+
 /** Health of a flow. With tenantId, clicking it re-reads the flow's latest runs. */
 export function HealthBadge({ r, tenantId }: { r: Pick<FlowRow, 'id' | 'envId' | 'rowHealth' | 'health' | 'suspensionReason'>; tenantId?: string }) {
   const s = useStyles();
-  const runsKey = tenantId ? cacheKey.runs(tenantId, r.envId, r.id) : '';
-  const checking = useRefreshState().rechecks.includes(runsKey);
+  const { checking, recheck } = useRecheck(tenantId ?? '', r.envId, r.id);
   const h = r.health;
-  const color = ({ failing: 'danger', suspended: 'danger', warning: 'warning', ok: 'success' } as const)[r.rowHealth as 'ok'] ?? 'subtle';
+  const color = ({ failing: 'danger', suspended: 'danger', warning: 'warning', idle: 'warning', ok: 'success' } as const)[r.rowHealth as 'ok'] ?? 'subtle';
   const label = r.rowHealth === 'warning' && h ? `${h.failed}/${h.total} failed` : HEALTH_LABEL[r.rowHealth];
   const badge = <Badge appearance={r.rowHealth === 'unchecked' || r.rowHealth === 'no-runs' ? 'outline' : 'tint'} color={color}>{label}</Badge>;
   if (!tenantId) return <Tooltip content={healthTip(r)} relationship="description">{badge}</Tooltip>;
@@ -64,13 +70,26 @@ export function HealthBadge({ r, tenantId }: { r: Pick<FlowRow, 'id' | 'envId' |
       <Tooltip content={checking ? 'Checking the latest runs…' : `${healthTip(r)} · Click to ${r.rowHealth === 'unchecked' ? 'check' : 'recheck'}`} relationship="description">
         <button
           type="button" className={s.healthBtn} disabled={checking} aria-label={`Health: ${label}. Recheck`}
-          onClick={() => void recheckHealth(tenantId, r.envId, r.id).catch(() => {})}
+          onClick={recheck}
         >
           {badge}
         </button>
       </Tooltip>
       {checking && <Spinner size="extra-tiny" aria-label="Checking" />}
     </span>
+  );
+}
+
+/** Re-reads one flow's latest runs, so its health is current. Spins until the new runs land. */
+export function RecheckHealthButton({ tenantId, envId, flowId }: { tenantId: string; envId: string; flowId: string }) {
+  const { checking, recheck } = useRecheck(tenantId, envId, flowId);
+  return (
+    <Tooltip content={checking ? 'Checking the latest runs…' : 'Recheck health (reads the latest runs)'} relationship="label">
+      <Button
+        appearance="subtle" disabled={checking} icon={checking ? <Spinner size="extra-tiny" /> : <HeartPulseRegular />}
+        onClick={recheck}
+      />
+    </Tooltip>
   );
 }
 

@@ -3,6 +3,7 @@ import { type RunDetail, type Tenant, cacheKey } from '@pab/shared';
 import type { Ctx } from '../app.ts';
 import { TTL } from '../config.ts';
 import { flowDetailEntry } from '../flowDetail.ts';
+import { runsEntry } from '../health.ts';
 import { fetchConnections } from '../pa/connections.ts';
 import { PaApiError } from '../pa/client.ts';
 import { fetchRepetitions, fetchRunDetail, fetchRunIo, fetchRunsPage } from '../pa/runs.ts';
@@ -45,10 +46,7 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: Ctx) {
     const { envId, flowId } = req.params;
     if (!valid(reply, req.params)) return;
     if (req.query.next) return direct(reply, () => fetchRunsPage(client, t, envId, flowId, { next: req.query.next }));
-    return cache.get({
-      key: cacheKey.runs(t.id, envId, flowId), tenantId: t.id, ttl: TTL.runs, force: req.query.refresh === '1',
-      fetch: () => fetchRunsPage(client, t, envId, flowId),
-    });
+    return cache.get({ ...runsEntry(cache, client, t, envId, flowId), force: req.query.refresh === '1' });
   }));
 
   app.get('/api/tenants/:id/environments/:envId/flows/:flowId/runs/:runId', withTenant<{ refresh?: string }, RunParams>((t, req, reply) => {
@@ -89,9 +87,10 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: Ctx) {
     return health.summary(t, req.params.envId);
   }));
 
-  app.post('/api/tenants/:id/environments/:envId/health/check', withTenant<unknown, { envId: string }>((t, req, reply) => {
+  // ?only=unhealthy rechecks just the flows that look unhealthy
+  app.post('/api/tenants/:id/environments/:envId/health/check', withTenant<{ only?: string }, { envId: string }>((t, req, reply) => {
     if (!valid(reply, req.params)) return;
-    return { started: health.check(t, req.params.envId) };
+    return { started: health.check(t, req.params.envId, req.query.only === 'unhealthy' ? 'unhealthy' : undefined) };
   }));
 
   app.get('/api/tenants/:id/environments/:envId/connections', withTenant<{ refresh?: string }, { envId: string }>((t, req, reply) => {

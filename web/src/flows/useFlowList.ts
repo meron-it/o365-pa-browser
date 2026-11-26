@@ -9,8 +9,8 @@ import { type FlowFilters, NO_PROJECT, NO_SOLUTION, type SortKey } from './filte
 import { type TriggerKind, triggerKind, triggerLabel } from './trigger.ts';
 
 /** Health as shown in the list: suspension wins over run results; 'unchecked' until the background check got to it */
-export type RowHealth = 'failing' | 'suspended' | 'warning' | 'unknown' | 'unchecked' | 'no-runs' | 'ok';
-export const ROW_HEALTH: RowHealth[] = ['failing', 'suspended', 'warning', 'unknown', 'unchecked', 'no-runs', 'ok'];
+export type RowHealth = 'failing' | 'suspended' | 'warning' | 'idle' | 'unknown' | 'unchecked' | 'no-runs' | 'ok';
+export const ROW_HEALTH: RowHealth[] = ['failing', 'suspended', 'warning', 'idle', 'unknown', 'unchecked', 'no-runs', 'ok'];
 
 export interface FlowRow extends FlowSummary {
   key: string;

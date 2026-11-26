@@ -286,8 +286,10 @@ export function useHealth(tenantId: string | undefined, envs: Environment[]) {
 }
 
 /** Starts a health check of these environments' flows (those not checked in the last 30 minutes). */
-export async function checkHealth(qc: QueryClient, tenantId: string, envIds: string[]) {
-  const started = await Promise.all(envIds.map((id) => api<{ started: number }>(`/api/tenants/${tenantId}/environments/${id}/health/check`, { method: 'POST' })));
+/** Starts a health check per environment (only 'unhealthy': just the unhealthy flows). Returns how many flows it reads. */
+export async function checkHealth(qc: QueryClient, tenantId: string, envIds: string[], only?: 'unhealthy') {
+  const q = only ? `?only=${only}` : '';
+  const started = await Promise.all(envIds.map((id) => api<{ started: number }>(`/api/tenants/${tenantId}/environments/${id}/health/check${q}`, { method: 'POST' })));
   await qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'cached' && String(q.queryKey[1]).startsWith(`health:${tenantId}:`) });
   return started.reduce((n, r) => n + r.started, 0);
 }

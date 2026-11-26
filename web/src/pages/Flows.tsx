@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  Badge, Button, Checkbox, Dropdown, Menu, MenuPopover, MenuTrigger, MessageBar, MessageBarBody,
-  MessageBarTitle, Option, SearchBox, Skeleton, SkeletonItem, Spinner, Text, Title3, Tooltip, makeStyles, mergeClasses, tokens,
+  Badge, Button, Checkbox, Dropdown, Menu, type MenuButtonProps, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarBody,
+  MessageBarTitle, Option, SearchBox, SplitButton, Skeleton, SkeletonItem, Spinner, Text, Title3, Tooltip, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components';
 import {
   ArrowClockwiseRegular, ArrowDownRegular, HeartPulseRegular, ArrowUpRegular, BoxRegular, ChevronDownRegular, DismissRegular, EditRegular, HistoryRegular, LinkRegular,
@@ -10,12 +10,12 @@ import {
 } from '@fluentui/react-icons';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import type { AssignmentChange, Project, Tenant } from '@pab/shared';
+import { type AssignmentChange, type Project, type Tenant, UNHEALTHY } from '@pab/shared';
 import { checkHealth, recheckHealth, useFlows, useHealth, useMetadata, useSolutions, useTenants } from '../api.ts';
 import { CopyButton } from '../components/CopyButton.tsx';
 import { HEADER_HEIGHT } from '../components/Header.tsx';
 import {
-  DeprecatedBadge, HEALTH_LABEL, HealthBadge, IconLink, ProjectCell, type ProjectActions, STATE_LABEL, SolutionBadge, SolutionLink, StateBadge,
+  DeprecatedBadge, HEALTH_LABEL, HealthBadge, IconLink, ProjectCell, type ProjectActions, RecheckHealthButton, STATE_LABEL, SolutionBadge, SolutionLink, StateBadge,
 } from '../flows/FlowBits.tsx';
 import { type DeprecatedMode, type FlowFilters, NO_PROJECT, NO_SOLUTION, type SortKey, activeFilterCount, useFlowFilters } from '../flows/filters.ts';
 import { FlowPanel, PANEL_WIDTH, type PanelTab } from '../flows/FlowPanel.tsx';
@@ -29,16 +29,17 @@ import { formatDate, plural, portal, timeAgo } from '../util.ts';
 
 // Columns: select, name, project, environment², state, health, trigger, connectors¹, solution¹, modified, owner², actions.
 // Smaller windows drop ² columns (class `wide`) first, then ¹ columns (class `medium`), so the actions stay visible.
-const COLUMNS = '28px minmax(240px, 3fr) minmax(110px, 1fr) minmax(100px, 0.8fr) 88px 104px minmax(100px, 1fr) minmax(130px, 1.2fr) minmax(100px, 1fr) 90px 64px 172px';
+const COLUMNS = '28px minmax(240px, 3fr) minmax(110px, 1fr) minmax(100px, 0.8fr) 88px 104px minmax(100px, 1fr) minmax(130px, 1.2fr) minmax(100px, 1fr) 90px 64px 204px';
 const MEDIUM = '@media (max-width: 1700px)';
-const COLUMNS_MEDIUM = '28px minmax(220px, 3fr) minmax(110px, 1fr) 88px 104px minmax(100px, 1fr) minmax(130px, 1.2fr) minmax(100px, 1fr) 90px 172px';
+const COLUMNS_MEDIUM = '28px minmax(220px, 3fr) minmax(110px, 1fr) 88px 104px minmax(100px, 1fr) minmax(130px, 1.2fr) minmax(100px, 1fr) 90px 204px';
 const NARROW = '@media (max-width: 1460px)';
-const COLUMNS_NARROW = '28px minmax(200px, 3fr) minmax(100px, 1fr) 88px 104px minmax(90px, 1fr) 90px 172px';
+const COLUMNS_NARROW = '28px minmax(200px, 3fr) minmax(100px, 1fr) 88px 104px minmax(90px, 1fr) 90px 204px';
 
 const useStyles = makeStyles({
   page: { display: 'grid', gridTemplateColumns: '220px minmax(0, 1fr)', gap: tokens.spacingHorizontalXL },
   head: { display: 'flex', alignItems: 'baseline', gap: tokens.spacingHorizontalM, marginBottom: tokens.spacingVerticalM },
   muted: { color: tokens.colorNeutralForeground3 },
+  menuHint: { fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3, maxWidth: '300px', whiteSpace: 'normal' },
   bar: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacingHorizontalS, marginBottom: tokens.spacingVerticalM },
   search: { minWidth: '280px', flex: '1 1 280px', maxWidth: '480px' },
   filter: { minWidth: '140px' },
@@ -160,10 +161,12 @@ export function FlowsPage() {
 
   const qc = useQueryClient();
   const [healthNote, setHealthNote] = useState<string | null>(null);
-  const runHealthCheck = async () => {
-    const started = await checkHealth(qc, tenantId, f.env.length ? f.env : envs.map((e) => e.id)).catch(() => -1);
+  const checkEnvs = f.env.length ? f.env : envs.map((e) => e.id);
+  const unhealthy = rows.filter((r) => checkEnvs.includes(r.envId) && (UNHEALTHY as string[]).includes(r.rowHealth)).length;
+  const runHealthCheck = async (only?: 'unhealthy') => {
+    const started = await checkHealth(qc, tenantId, checkEnvs, only).catch(() => -1);
     if (started > 0) return;
-    setHealthNote(started === 0 ? 'All checked recently' : "Couldn't start the check");
+    setHealthNote(started === 0 ? (only ? 'No unhealthy flows' : 'All checked recently') : "Couldn't start the check");
     setTimeout(() => setHealthNote(null), 4000);
   };
 
@@ -212,14 +215,30 @@ export function FlowsPage() {
               <Spinner size="extra-tiny" label={`Checking health ${health.total - health.pending}/${health.total}`} labelPosition="after" />
             </Tooltip>
           ) : (
-            <Tooltip
-              content={`Reads the last 10 runs of each flow in ${f.env.length ? 'the filtered environments' : 'all environments'} that wasn't checked in the last 30 minutes. Results are kept until the next check.`}
-              relationship="description"
-            >
-              <Button size="small" appearance="subtle" icon={<HeartPulseRegular />} onClick={() => void runHealthCheck()}>
-                {healthNote ?? 'Check health'}
-              </Button>
-            </Tooltip>
+            <Menu positioning="below-start">
+              <MenuTrigger disableButtonEnhancement>
+                {(trigger: MenuButtonProps) => (
+                  <SplitButton
+                    size="small" appearance="subtle" icon={<HeartPulseRegular />} menuButton={trigger}
+                    primaryActionButton={{ onClick: () => void runHealthCheck() }}
+                  >
+                    {healthNote ?? 'Check health'}
+                  </SplitButton>
+                )}
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuList>
+                  <MenuItem onClick={() => void runHealthCheck()}>
+                    All flows
+                    <div className={s.menuHint}>Reads the last 10 runs of each flow {f.env.length ? 'in the filtered environments ' : ''}not checked in the last 30 minutes</div>
+                  </MenuItem>
+                  <MenuItem disabled={unhealthy === 0} onClick={() => void runHealthCheck('unhealthy')}>
+                    Unhealthy only ({unhealthy})
+                    <div className={s.menuHint}>Rechecks failing, warning, idle and unreadable flows now, however recently checked</div>
+                  </MenuItem>
+                </MenuList>
+              </MenuPopover>
+            </Menu>
           ))}
         </div>
 
@@ -515,6 +534,7 @@ function Row({ r, open, selected, onToggle, tenant, linkTo, meta, onPick, onNewP
       </div>
       <div role="cell" className={mergeClasses(s.cell, s.wide)}>{r.mine ? 'Mine' : 'Shared'}</div>
       <div role="cell" className={s.actions}>
+        {tenant && <RecheckHealthButton tenantId={tenant.id} envId={r.envId} flowId={r.id} />}
         <IconLink href={details} label={`Details${as}`} icon={<OpenRegular />} />
         <IconLink href={portal.flowEdit(r.envId, r.id)} label={`Edit${as}`} icon={<EditRegular />} />
         <IconLink href={portal.flowRuns(r.envId, r.id)} label={`Run history${as}`} icon={<HistoryRegular />} />

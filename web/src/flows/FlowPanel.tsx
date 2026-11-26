@@ -13,7 +13,7 @@ import { fetchMoreRuns, refreshKey, useFlowDetail, useRuns } from '../api.ts';
 import { CopyButton } from '../components/CopyButton.tsx';
 import { formatDate, portal, timeAgo } from '../util.ts';
 import {
-  DeprecatedBadge, HealthBadge, IconLink, ProjectCell, type ProjectActions, RunStatusBadge, SolutionBadge, SolutionLink, StateBadge,
+  DeprecatedBadge, HealthBadge, IconLink, ProjectCell, type ProjectActions, RecheckHealthButton, RunStatusBadge, SolutionBadge, SolutionLink, StateBadge,
 } from './FlowBits.tsx';
 import { duration, RunView } from './RunView.tsx';
 import { useDeprecate } from './useAssign.tsx';
@@ -86,6 +86,7 @@ export function FlowPanel({ tenant, envId, flowId, tab, runId, row, projectActio
                 }}
               />
             </Tooltip>
+            <RecheckHealthButton tenantId={tenant.id} envId={envId} flowId={flowId} />
             <IconLink href={details} label={`Details in Power Automate${as}`} icon={<OpenRegular />} />
             <IconLink href={portal.flowEdit(envId, flowId)} label={`Edit${as}`} icon={<EditRegular />} />
             <IconLink href={portal.flowRuns(envId, flowId)} label={`Run history in Power Automate${as}`} icon={<HistoryRegular />} />

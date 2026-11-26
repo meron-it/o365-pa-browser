@@ -398,6 +398,11 @@ describe('runs', () => {
     expect(healthFromRuns([r('Succeeded'), r('Succeeded')], 'now')).toMatchObject({ status: 'ok', total: 2, failed: 0 });
     expect(healthFromRuns([r('Succeeded'), r('Failed')], 'now')).toMatchObject({ status: 'warning', failed: 1 });
     expect(healthFromRuns([r('Running'), r('Failed'), r('Succeeded')], 'now')).toMatchObject({ status: 'failing', lastStatus: 'Running' });
+    // No runs in the 28-day history: idle once the last run this app saw is 90+ days old
+    const now = Date.parse('2026-11-23T10:00:00Z');
+    expect(healthFromRuns([], 'now', '2026-09-01T00:00:00Z', now)).toMatchObject({ status: 'no-runs', lastKnownRunAt: '2026-09-01T00:00:00Z' });
+    expect(healthFromRuns([], 'now', '2026-08-01T00:00:00Z', now).status).toBe('idle');
+    expect(healthFromRuns([r('Succeeded')], 'now', '2026-01-01T00:00:00Z', now)).toMatchObject({ status: 'ok', lastKnownRunAt: '2026-11-23T10:00:00Z' });
   });
 
   it('health is only read from the cache until a check is asked for', async () => {
@@ -417,8 +422,26 @@ describe('runs', () => {
       expect(h.pending).toBe(0);
       expect(h.byFlow).toMatchObject({ f1: { status: 'failing' }, f2: { status: 'ok' } });
     });
-    // Checked just now: a second check reads nothing
+    // Checked just now: a second check reads nothing, but "unhealthy only" rechecks the failing one
     expect((await inject('POST', `/api/tenants/${TENANT}/environments/env/health/check`)).json()).toEqual({ started: 0 });
+    fetchImpl.mockClear();
+    expect((await inject('POST', `/api/tenants/${TENANT}/environments/env/health/check?only=unhealthy`)).json()).toEqual({ started: 1 });
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+    expect(String((fetchImpl as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![0])).toContain('/flows/f1/');
+  });
+
+  it('remembers the last run after it leaves the run history', async () => {
+    let value = [run('r1', 'Succeeded')];
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ value }), { status: 200 })) as unknown as typeof fetch;
+    const { inject } = await setup({ fetchImpl });
+    await inject('POST', '/api/tenants', { id: TENANT, label: 'Meron', authMode: 'az' });
+    const runs = async () => (await inject('GET', `/api/tenants/${TENANT}/environments/env/flows/f1/runs?refresh=1`)).json();
+    await runs();
+    await vi.waitFor(async () => expect((await runs()).data?.lastKnownRunAt).toBeTruthy());
+    const seen = (await runs()).data.lastKnownRunAt;
+    value = [];
+    await vi.waitFor(async () => expect((await runs()).data?.runs).toEqual([]));
+    expect((await runs()).data.lastKnownRunAt).toBe(seen);
   });
 });
 
