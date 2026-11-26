@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Auth } from './auth/index.ts';
 import { SwrCache } from './cache.ts';
@@ -17,6 +17,9 @@ import { MetadataRepo } from './metadata.ts';
 import { registerSecurity } from './security.ts';
 import { FlowSweep } from './sweep.ts';
 import { TenantRepo } from './tenants.ts';
+
+/** App version, from the root package.json (bumped per phase, tagged v<version>) */
+export const VERSION: string = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 
 export interface Ctx {
   db: DB;
@@ -67,7 +70,7 @@ export async function buildApp(o: AppOptions): Promise<{ app: FastifyInstance; c
 
   registerSecurity(app, { token: o.sessionToken, port: o.port, extraOrigins: o.extraOrigins });
   registerEvents(app, bus);
-  app.get('/api/health', async () => ({ ok: true, dev: !o.serveWeb }));
+  app.get('/api/health', async () => ({ ok: true, version: VERSION, dev: !o.serveWeb }));
   registerTenantRoutes(app, ctx);
   registerMetadataRoutes(app, ctx);
   registerFlowRoutes(app, ctx);

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import type { Tenant } from '@pab/shared';
 import { buildApp } from '../src/app.ts';
 import { parseAzError } from '../src/auth/az.ts';
@@ -63,6 +64,11 @@ describe('security', () => {
     expect((await inject('GET', '/api/health', undefined, { host: 'evil.example:4999' })).statusCode).toBe(421);
     expect((await inject('GET', '/api/tenants', undefined, { origin: 'https://evil.example' })).statusCode).toBe(403);
     expect((await inject('GET', '/api/tenants', undefined, { origin: base })).statusCode).toBe(200);
+  });
+  it('health reports the root package version', async () => {
+    const { inject } = await setup();
+    const root = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect((await inject('GET', '/api/health')).json()).toMatchObject({ ok: true, version: root.version });
   });
   it('redirects localhost to 127.0.0.1 so the cookie host is always the same', async () => {
     const { app } = await setup();

@@ -66,6 +66,14 @@ The port can be changed with `PA_BROWSER_PORT` (default 4317).
 
 The server only listens on 127.0.0.1, checks the `Host` and `Origin` headers, and requires a session cookie that only the launch URL can set. No client secrets are used anywhere.
 
+## Version
+
+The version lives in the root `package.json` (the workspace packages carry the same number). It shows next to "Flow Browser" in the header and in `GET /api/health`. Each finished phase bumps the minor number (Phase 4 = 0.4.0) and gets a git tag:
+
+```bash
+git tag -a v0.5.0 -m "Phase 5"
+```
+
 ## Layout
 
 ```

@@ -16,6 +16,7 @@ const useStyles = makeStyles({
     position: 'sticky', top: 0, zIndex: 10, '& *': { whiteSpace: 'nowrap' },
   },
   brand: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, fontWeight: tokens.fontWeightSemibold, cursor: 'pointer' },
+  version: { color: tokens.colorNeutralForeground3, fontWeight: tokens.fontWeightRegular },
   spacer: { flex: 1 },
   option: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS },
 });
@@ -31,6 +32,7 @@ export function Header({ tenant }: { tenant?: Tenant }) {
       <span className={s.brand} onClick={() => nav('/')}>
         <FlowRegular fontSize={20} />
         <Text weight="semibold">Flow Browser</Text>
+        <Text size={200} className={s.version}>v{__APP_VERSION__}</Text>
       </span>
       {!!tenants?.length && (
         <Dropdown

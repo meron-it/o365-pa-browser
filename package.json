@@ -1,5 +1,6 @@
 {
   "name": "pa-browser",
+  "version": "0.4.0",
   "private": true,
   "description": "Local Power Automate flow browser",
   "type": "module",
