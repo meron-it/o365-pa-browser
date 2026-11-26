@@ -134,7 +134,7 @@ SQLite table `cache(key, tenantId, payload JSON, fetchedAt, ttlSeconds, etag)`.
 | Environments | 24 h | |
 | Flow list per environment | 30 min | Configurable |
 | Flow detail (definition, connections, owners) | 1 h | Refreshed when a flow is opened if stale |
-| Health summary per flow (last N runs) | 15 min | Background job, see §6.3 |
+| Health summary per flow (last N runs) | Until rechecked | Checked on request, see §6.3 |
 | Runs list per flow | **5 min max** | Hard limit, as requested |
 | Run actions | 5 min | Completed runs never change, so this could be raised later as a setting |
 | Connections | 1 h | |
@@ -185,7 +185,7 @@ SQLite table `cache(key, tenantId, payload JSON, fetchedAt, ttlSeconds, etag)`.
 - Broken or unauthenticated connections used by the flow.
 - Failures in the recent runs: failed count out of the last N runs (default 10) or the last 24 h.
 
-Fetching runs for every flow is expensive, so a background job fills the health summary with the concurrency limit, prioritising flows that are visible on screen and flows that ran recently. The Health column shows a "not checked yet" state until it has data. Values: OK / Warning (some failures) / Failing (latest run failed) / Suspended / Connection error.
+Fetching runs for every flow is expensive, so it never starts on its own. Health is read from the cached runs (kept in SQLite across restarts); it is (re)checked only on request: click a flow's health badge, "Recheck health" on selected flows, or "Check health" for the listed environments (one flow at a time, skipping flows checked in the last 30 minutes; flows that are on first). Opening a flow's runs also updates its health. The Health column shows "Not checked" until it has data. Values: OK / Warning (some failures) / Failing (latest run failed) / Suspended / Connection error.
 
 ### 6.4 Run history browser
 - Runs list: status, start time, duration, trigger, error code/message for failures. Filter by status, paging via "load more".
@@ -281,7 +281,7 @@ In DKBUZA there is no separate DEV environment. Test flows carry `demo` or `test
 - **Run now** for flows with a manual or HTTP trigger (form built from the trigger schema), **resubmit** and **cancel** runs from the history browser. Mainly for testing TEST flows. Behind a per-tenant setting and blocked on PROD flows by default.
 - **Failure dashboard**: every run that failed in the last 24 h / 7 d across all flows, grouped by flow or project.
 - **Definition search**: search inside definitions ("which flows call this URL"). It reuses the cached definitions and the §6.6 walker.
-- **Connection view**: connections per environment with their status and which flows use each.
+- **Connection view** ✅ built early (Connections tab): connections per environment with account, creator, non-secret parameters, status and which flows use each (from cached flow details; "Find usage" reads the rest on request). Each connection links to its Power Apps details page (edit, switch account); a flow's panel links each of its connections there and to the connection browser, and an unset connection reference to its Dataverse record.
 - **Stale flow report**: no runs in N days, switched off, only owner has left.
 - **Command palette** (`Cmd+K`): jump to any flow, project or site.
 - **Owner management**: show co-owners and add one.
@@ -380,7 +380,7 @@ Owned + shared merge, paging, throttling, cache layer, SSE, refresh indicator, v
 Naming rules with live preview, project sidebar, add/remove UX (multi-select action bar, drag and drop, chip combobox, "Add flows" picker, undo), manual exclusions, group-by-project, unassigned/linter view, JSON backup export/import. Solution membership from Dataverse, solution badge/column/filter and open-solution icon button.
 
 **Phase 4: Detail, health and run history (2–3 days)** ✅ built; run, action and input/output shapes are covered by fixture tests but not yet checked against real runs (the Meron sandbox flows have none).
-Detail panel, connections, health background job, runs list, action tree, lazy inputs/outputs, 5-minute cache.
+Detail panel, connections, on-demand health check, runs list, action tree, lazy inputs/outputs, 5-minute cache.
 Also added: a local "deprecated" flag with a note per flow (panel switch, bulk action, filter, Undo), and connection status for solution flows resolved through Dataverse connection references (an unbound reference shows as an error).
 
 **Phase 4b: SharePoint site extraction (1–2 days)**

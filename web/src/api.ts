@@ -1,10 +1,11 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type {
-  AssignmentChange, AuthStatus, AzAccountOption, Cached, DeprecationChange, EnvHealth, EnvSolutions, Environment, FlowDetail,
+  AssignmentChange, AuthStatus, AzAccountOption, Cached, Connection, ConnectionUsage, DeprecationChange, EnvHealth, EnvSolutions, Environment, FlowDetail,
   FlowHealth, FlowSummary, Metadata, NamingRule, Project, RunDetail, RunIo, RunRepetition, RunsPage, SolutionRef, Tenant, TenantInput,
 } from '@pab/shared';
 import { cacheKey } from '@pab/shared';
+import { setRechecking } from './events.ts';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) {
@@ -261,7 +262,7 @@ export function useHealth(tenantId: string | undefined, envs: Environment[]) {
     queries: envs.map((e) => {
       const url = `/api/tenants/${tenantId}/environments/${e.id}/health`;
       return {
-        // Under 'cached' so the server's progress events refetch it
+        // Under 'cached' so the server's progress events refetch it. Only reads the cache: checks are started by hand
         queryKey: ['cached', cacheKey.health(tenantId!, e.id)],
         queryFn: () => api<EnvHealth>(url),
         meta: { url },
@@ -284,12 +285,88 @@ export function useHealth(tenantId: string | undefined, envs: Environment[]) {
   }, [results]);
 }
 
+/** Starts a health check of these environments' flows (those not checked in the last 30 minutes). */
+export async function checkHealth(qc: QueryClient, tenantId: string, envIds: string[]) {
+  const started = await Promise.all(envIds.map((id) => api<{ started: number }>(`/api/tenants/${tenantId}/environments/${id}/health/check`, { method: 'POST' })));
+  await qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'cached' && String(q.queryKey[1]).startsWith(`health:${tenantId}:`) });
+  return started.reduce((n, r) => n + r.started, 0);
+}
+
+// ---- Connections (per environment) and which flows use them ----
+
+export function useConnections(tenantId: string | undefined, envs: Environment[]) {
+  return useQueries({
+    queries: envs.map((e) => {
+      const url = `/api/tenants/${tenantId}/environments/${e.id}/connections`;
+      return {
+        queryKey: ['cached', cacheKey.connections(tenantId!, e.id)],
+        queryFn: () => api<Cached<Connection[]>>(url),
+        meta: { url },
+        staleTime: Infinity,
+        enabled: !!tenantId,
+      };
+    }),
+    combine: (rs) => ({
+      connections: rs.flatMap((r) => r.data?.data ?? []),
+      // Nothing cached yet: the server is reading it
+      loading: rs.filter((r) => !r.data || (!r.data.data && !r.data.error)).length,
+      errors: rs.flatMap((r, i) => (r.data?.error && !r.data.data ? [`${envs[i]!.name}: ${r.data.error}`] : r.error ? [`${envs[i]!.name}: ${r.error.message}`] : [])),
+    }),
+  });
+}
+
+export function useConnectionUsage(tenantId: string | undefined, envs: Environment[]) {
+  const results = useQueries({
+    queries: envs.map((e) => {
+      const url = `/api/tenants/${tenantId}/environments/${e.id}/connections/usage`;
+      return {
+        // Under 'cached' so scan progress events refetch it. Only reads the cache: scans are started by hand
+        queryKey: ['cached', cacheKey.connectionUsage(tenantId!, e.id)],
+        queryFn: () => api<ConnectionUsage>(url),
+        meta: { url },
+        staleTime: Infinity,
+        enabled: !!tenantId,
+      };
+    }),
+    combine: (rs) => rs.map((r) => r.data),
+  });
+  return useMemo(() => {
+    const byConnection = new Map<string, string[]>();
+    let known = 0, flows = 0, pending = 0, scanTotal = 0;
+    for (const u of results) {
+      if (!u) continue;
+      for (const [c, ids] of Object.entries(u.byConnection)) byConnection.set(c, [...(byConnection.get(c) ?? []), ...ids]);
+      known += u.known; flows += u.flows; pending += u.pending; scanTotal += u.scanTotal;
+    }
+    return { byConnection, known, flows, pending, scanTotal };
+  }, [results]);
+}
+
+/** Reads the details of flows not read in the last day, to find which connections they use. */
+export async function scanConnectionUsage(qc: QueryClient, tenantId: string, envIds: string[]) {
+  const started = await Promise.all(envIds.map((id) => api<{ started: number }>(`/api/tenants/${tenantId}/environments/${id}/connections/usage/scan`, { method: 'POST' })));
+  await qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'cached' && String(q.queryKey[1]).startsWith(`connusage:${tenantId}:`) });
+  return started.reduce((n, r) => n + r.started, 0);
+}
+
 // ---- Flow detail and run history ----
 
 const flowUrl = (tenantId: string, envId: string, flowId: string) => `/api/tenants/${tenantId}/environments/${envId}/flows/${flowId}`;
 
 export const useFlowDetail = (tenantId: string, envId: string, flowId: string) =>
   useCached<FlowDetail>(cacheKey.flowDetail(tenantId, envId, flowId), flowUrl(tenantId, envId, flowId));
+
+/** Re-reads a flow's latest runs now; health follows when the server reports the refresh. */
+export async function recheckHealth(tenantId: string, envId: string, flowId: string) {
+  const key = cacheKey.runs(tenantId, envId, flowId);
+  setRechecking(key, true);
+  try {
+    await api(`${flowUrl(tenantId, envId, flowId)}/runs?refresh=1`);
+  } catch (e) {
+    setRechecking(key, false);
+    throw e;
+  }
+}
 
 export const useRuns = (tenantId: string, envId: string, flowId: string, enabled = true) =>
   useCached<RunsPage>(enabled ? cacheKey.runs(tenantId, envId, flowId) : null, `${flowUrl(tenantId, envId, flowId)}/runs`);

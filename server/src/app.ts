@@ -11,9 +11,11 @@ import { PaClient } from './pa/client.ts';
 import { registerTenantRoutes } from './routes/tenants.ts';
 import { registerMetadataRoutes } from './routes/metadata.ts';
 import { registerFlowRoutes } from './routes/flows.ts';
+import { ConnectionUsageJob } from './connections.ts';
 import { HealthJob } from './health.ts';
 import { MetadataRepo } from './metadata.ts';
 import { registerSecurity } from './security.ts';
+import { FlowSweep } from './sweep.ts';
 import { TenantRepo } from './tenants.ts';
 
 export interface Ctx {
@@ -25,6 +27,7 @@ export interface Ctx {
   tenants: TenantRepo;
   metadata: MetadataRepo;
   health: HealthJob;
+  usage: ConnectionUsageJob;
   /** Plain fetch for unauthenticated calls (run input/output links); injectable for tests */
   fetchImpl: typeof fetch;
 }
@@ -52,12 +55,14 @@ export async function buildApp(o: AppOptions): Promise<{ app: FastifyInstance; c
   const auth = o.auth ?? new Auth(o.msalCachePath);
   const cache = new SwrCache(o.db, bus);
   const client = new PaClient(auth, o.fetchImpl);
+  const sweep = new FlowSweep(bus);
   const ctx: Ctx = {
     db: o.db, bus, auth, cache, client,
     fetchImpl: o.fetchImpl ?? fetch,
     tenants: new TenantRepo(o.db),
     metadata: new MetadataRepo(o.db),
-    health: new HealthJob(cache, bus, client),
+    health: new HealthJob(cache, sweep, client),
+    usage: new ConnectionUsageJob(cache, sweep, client, auth),
   };
 
   registerSecurity(app, { token: o.sessionToken, port: o.port, extraOrigins: o.extraOrigins });

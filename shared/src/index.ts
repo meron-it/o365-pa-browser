@@ -113,6 +113,9 @@ export const cacheKey = {
   runs: (tenantId: string, envId: string, flowId: string) => `runs:${tenantId}:${envId}:${flowId}`,
   run: (tenantId: string, envId: string, flowId: string, runId: string) => `run:${tenantId}:${envId}:${flowId}:${runId}`,
   health: (tenantId: string, envId: string) => `health:${tenantId}:${envId}`,
+  connections: (tenantId: string, envId: string) => `connections:${tenantId}:${envId}`,
+  /** Derived from cached flow details; refetched while a usage scan runs */
+  connectionUsage: (tenantId: string, envId: string) => `connusage:${tenantId}:${envId}`,
 };
 
 /** Keys refreshed by background work: no toasts or header spinner for these. */
@@ -128,10 +131,49 @@ export interface ConnectionRef {
   connectionName?: string | null;
   /** Dataverse connection reference (logical name) for solution flows */
   connectionReference?: string | null;
+  /** Its record in Dataverse, where the connection is set */
+  connectionReferenceUrl?: string | null;
   /** "Embedded" (the flow's own connection) or "Invoker" (run-only user's connection) */
   source?: string | null;
   status: 'Connected' | 'Error' | 'Unknown';
   statusMessage?: string | null;
+  /** The connection's own name, usually the signed-in account (see Connection.displayName) */
+  connectionDisplayName?: string | null;
+  createdBy?: string | null;
+}
+
+/** A connection in an environment, with what tells same-connector connections apart. */
+export interface Connection {
+  /** Connection id, e.g. "shared-sharepointonl-1a2b..." */
+  name: string;
+  envId: string;
+  apiName: string;
+  /** Connector name, e.g. "sharepointonline" when the API gives none */
+  connector: string;
+  iconUri: string | null;
+  /** For sign-in connectors this is usually the account (e.g. an email address) */
+  displayName: string;
+  /** Non-secret parameters that identify it (server, site, gateway...) */
+  details: string[];
+  status: 'Connected' | 'Error' | 'Unknown';
+  statusMessage: string | null;
+  createdBy: { id: string | null; name: string | null; email: string | null } | null;
+  createdTime: string | null;
+  lastModifiedTime: string | null;
+}
+
+/** Which flows use which connection, from the flow details this app has read */
+export interface ConnectionUsage {
+  /** Connection name -> flow ids */
+  byConnection: Record<string, string[]>;
+  /** Flows whose connections are known */
+  known: number;
+  /** Flows in the environment */
+  flows: number;
+  /** Flows still to read in a running scan (0 when none is running) */
+  pending: number;
+  /** Flows in the running scan */
+  scanTotal: number;
 }
 
 export interface Recurrence {
@@ -219,8 +261,9 @@ export interface FlowHealth {
 
 export interface EnvHealth {
   byFlow: Record<string, FlowHealth>;
-  /** Flows not checked yet (or due for a re-check) */
+  /** Flows still to read in a running check (0 when none is running) */
   pending: number;
+  /** Flows in the running check */
   total: number;
 }
 

@@ -26,7 +26,13 @@ export const portal = {
   flowRuns: (envId: string, flowId: string) => `${PA}/${envId}/flows/${flowId}/runs`,
   // make.powerapps.com opens the solution's object list directly (unverified on make.powerautomate.com)
   solution: (envId: string, solutionId: string) => `https://make.powerapps.com/environments/${envId}/solutions/${solutionId}`,
+  // Connection details (status, Edit, Switch account, Share) in make.powerapps.com; the id is the one in this URL per Microsoft's ALM docs
+  connection: (envId: string, apiName: string, connectionName: string) =>
+    `https://make.powerapps.com/environments/${envId}/connections/${apiName}/${connectionName}/details`,
+  connections: (envId: string) => `https://make.powerapps.com/environments/${envId}/connections`,
 };
+
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return '';

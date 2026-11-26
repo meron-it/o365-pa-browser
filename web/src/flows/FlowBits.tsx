@@ -1,9 +1,11 @@
 // Small pieces shared by the flow list rows and the detail panel.
 import {
-  Badge, Button, Menu, MenuItemLink, MenuList, MenuPopover, MenuTrigger, Tooltip, makeStyles, tokens,
+  Badge, Button, Menu, MenuItemLink, MenuList, MenuPopover, MenuTrigger, Spinner, Tooltip, makeStyles, tokens,
 } from '@fluentui/react-components';
 import { BoxRegular, PinRegular } from '@fluentui/react-icons';
-import type { Deprecation, Metadata, RunStatus, SolutionRef } from '@pab/shared';
+import { type Deprecation, type Metadata, type RunStatus, type SolutionRef, cacheKey } from '@pab/shared';
+import { recheckHealth } from '../api.ts';
+import { useRefreshState } from '../events.ts';
 import { formatDate, portal, timeAgo } from '../util.ts';
 import { ColorDot } from './ProjectChip.tsx';
 import { type ProjectPick, ProjectMenuList } from './ProjectMenu.tsx';
@@ -11,6 +13,11 @@ import type { FlowRow, RowHealth } from './useFlowList.ts';
 
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
+  health: { display: 'inline-flex', alignItems: 'center', gap: tokens.spacingHorizontalXS },
+  healthBtn: {
+    background: 'none', border: 'none', padding: 0, cursor: 'pointer', borderRadius: tokens.borderRadiusMedium, display: 'inline-flex',
+    ':disabled': { cursor: 'default' }, ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}` },
+  },
   projectBtn: { minWidth: 0, maxWidth: '100%', justifyContent: 'flex-start', fontWeight: tokens.fontWeightRegular, paddingLeft: '4px' },
   projectName: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   slot: { width: '32px', flexShrink: 0 },
@@ -30,23 +37,40 @@ export const HEALTH_LABEL: Record<RowHealth, string> = {
   failing: 'Failing', suspended: 'Suspended', warning: 'Warning', unknown: 'Unknown', unchecked: 'Not checked', 'no-runs': 'No runs', ok: 'OK',
 };
 
-export function HealthBadge({ r }: { r: Pick<FlowRow, 'rowHealth' | 'health' | 'suspensionReason'> }) {
+function healthTip(r: Pick<FlowRow, 'rowHealth' | 'health' | 'suspensionReason'>) {
+  const h = r.health;
+  switch (r.rowHealth) {
+    case 'suspended': return `Suspended${r.suspensionReason ? `: ${r.suspensionReason}` : ''}`;
+    case 'unchecked': return 'Not checked yet';
+    case 'no-runs': return `No runs in the history${h ? ` · checked ${timeAgo(h.checkedAt)}` : ''}`;
+    case 'unknown': return `Couldn't read runs${h?.error ? `: ${h.error}` : ''}`;
+    default:
+      return h ? `${h.failed} of the last ${h.total} runs failed${h.lastRunAt ? ` · last run ${timeAgo(h.lastRunAt)} (${h.lastStatus})` : ''} · checked ${timeAgo(h.checkedAt)}` : HEALTH_LABEL[r.rowHealth];
+  }
+}
+
+/** Health of a flow. With tenantId, clicking it re-reads the flow's latest runs. */
+export function HealthBadge({ r, tenantId }: { r: Pick<FlowRow, 'id' | 'envId' | 'rowHealth' | 'health' | 'suspensionReason'>; tenantId?: string }) {
+  const s = useStyles();
+  const runsKey = tenantId ? cacheKey.runs(tenantId, r.envId, r.id) : '';
+  const checking = useRefreshState().rechecks.includes(runsKey);
   const h = r.health;
   const color = ({ failing: 'danger', suspended: 'danger', warning: 'warning', ok: 'success' } as const)[r.rowHealth as 'ok'] ?? 'subtle';
   const label = r.rowHealth === 'warning' && h ? `${h.failed}/${h.total} failed` : HEALTH_LABEL[r.rowHealth];
-  const tip = r.rowHealth === 'suspended'
-    ? `Suspended${r.suspensionReason ? `: ${r.suspensionReason}` : ''}`
-    : r.rowHealth === 'unchecked'
-      ? 'Waiting for the background check'
-      : r.rowHealth === 'no-runs'
-        ? `No runs in the history${h ? ` · checked ${timeAgo(h.checkedAt)}` : ''}`
-      : r.rowHealth === 'unknown'
-        ? `Couldn't read runs${h?.error ? `: ${h.error}` : ''}`
-        : h && `${h.failed} of the last ${h.total} runs failed${h.lastRunAt ? ` · last run ${timeAgo(h.lastRunAt)} (${h.lastStatus})` : ''} · checked ${timeAgo(h.checkedAt)}`;
+  const badge = <Badge appearance={r.rowHealth === 'unchecked' || r.rowHealth === 'no-runs' ? 'outline' : 'tint'} color={color}>{label}</Badge>;
+  if (!tenantId) return <Tooltip content={healthTip(r)} relationship="description">{badge}</Tooltip>;
   return (
-    <Tooltip content={tip || HEALTH_LABEL[r.rowHealth]} relationship="description">
-      <Badge appearance={r.rowHealth === 'unchecked' || r.rowHealth === 'no-runs' ? 'outline' : 'tint'} color={color}>{label}</Badge>
-    </Tooltip>
+    <span className={s.health}>
+      <Tooltip content={checking ? 'Checking the latest runs…' : `${healthTip(r)} · Click to ${r.rowHealth === 'unchecked' ? 'check' : 'recheck'}`} relationship="description">
+        <button
+          type="button" className={s.healthBtn} disabled={checking} aria-label={`Health: ${label}. Recheck`}
+          onClick={() => void recheckHealth(tenantId, r.envId, r.id).catch(() => {})}
+        >
+          {badge}
+        </button>
+      </Tooltip>
+      {checking && <Spinner size="extra-tiny" aria-label="Checking" />}
+    </span>
   );
 }
 

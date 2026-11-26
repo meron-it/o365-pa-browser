@@ -6,6 +6,7 @@ import { useServerEvents } from './events.ts';
 import { Header } from './components/Header.tsx';
 import { AuthBanner } from './components/AuthBanner.tsx';
 import { NoSession } from './components/NoSession.tsx';
+import { ConnectionsPage } from './pages/Connections.tsx';
 import { EnvironmentsPage } from './pages/Environments.tsx';
 import { FlowsPage } from './pages/Flows.tsx';
 import { TenantsPage } from './pages/Tenants.tsx';
@@ -40,6 +41,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/settings/tenants" element={<Shell><TenantsPage /></Shell>} />
+        <Route path="/t/:tenantId/connections/:envId?/:connectionName?" element={<TenantShell><ConnectionsPage /></TenantShell>} />
         <Route path="/t/:tenantId/environments" element={<TenantShell><EnvironmentsPage /></TenantShell>} />
         <Route path="/t/:tenantId/flows/:envId?/:flowId?/:tab?/:runId?" element={<TenantShell><FlowsPage /></TenantShell>} />
         <Route path="/t/:tenantId" element={<Navigate to="flows" replace />} />

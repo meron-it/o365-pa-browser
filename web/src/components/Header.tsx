@@ -59,6 +59,7 @@ export function Header({ tenant }: { tenant?: Tenant }) {
       {tenant && (
         <TabList size="small" selectedValue={section} onTabSelect={(_, d) => nav(`/t/${tenant.id}/${d.value as string}`)}>
           <Tab value="flows">Flows</Tab>
+          <Tab value="connections">Connections</Tab>
           <Tab value="environments">Environments</Tab>
         </TabList>
       )}

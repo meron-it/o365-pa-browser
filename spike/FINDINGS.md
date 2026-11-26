@@ -83,3 +83,15 @@ Once the app exists, connecting it to DKBUZA only reads data (list, detail, runs
 - Actions inside a Foreach have no links and no `repetitionCount` in `/runs/{run}/actions`. Their data is per iteration under `/actions/{name}/repetitions` (each with `repetitionIndexes` and its own links). The loop action itself returns 0 repetitions.
 - Skipped actions carry `code` `ActionBranchingConditionNotSatisfied` / `ActionDependencyFailed`; succeeded actions often have `code: NotSpecified`.
 - Probe: `spike/09-run-io.mjs`.
+
+## Connections (checked 2026-11-25 in the Meron sandbox)
+
+- `api.powerapps.com/.../connections?$filter=environment eq '{env}'` gives per connection: `apiId`, `displayName`, `iconUri`, `statuses`, `connectionParameters`, `createdBy`, `createdTime`, `lastModifiedTime`, `environment`, `allowSharing`.
+- The sandbox only has child-flow (`shared_logicflows`) connections: `displayName` is the child flow's name, `createdBy` has only `id`/`type`/`tenantId` (no name or email), and `connectionParameters` hold `workflowName`/`workflowPath`/`logicAppHostType` (hidden in the app).
+- Read-only look at DKBUZA (2026-11-26, field names and value shapes only, nothing saved): the az account sees 1 environment with 1 connection, a gateway SQL connection (`shared_sql`, Windows auth).
+  - `createdBy` carries `id`, `displayName`, `email`, `userPrincipalName`, `type`, `userType`, `tenantId`, so the creator shows with name and email.
+  - It has no `connectionParameters`. Its parameters sit in `connectionParametersSet.values.{gateway,server,database}.value`; `gateway.value` is `{ gatewayObjectId }`. The app now reads both places and shows "via on-premises gateway".
+  - Still not seen: a sign-in connection (SharePoint, Outlook), so that `displayName` is the account there is unconfirmed.
+- The flow list (`/flows`) doesn't include connection references, even with `$expand`; only the flow detail does. So "used by" comes from flow details.
+- Connection details page: `make.powerapps.com/environments/{env}/connections/{apiName}/{connectionId}/details` (format from Microsoft's ALM docs; not opened yet with a Meron sign-in).
+- Probe: `spike/10-connections.mjs`.

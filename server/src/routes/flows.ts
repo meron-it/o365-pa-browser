@@ -1,8 +1,9 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { type Environment, type RunDetail, type Tenant, cacheKey } from '@pab/shared';
+import { type RunDetail, type Tenant, cacheKey } from '@pab/shared';
 import type { Ctx } from '../app.ts';
 import { TTL } from '../config.ts';
-import { fetchFlowDetail } from '../pa/detail.ts';
+import { flowDetailEntry } from '../flowDetail.ts';
+import { fetchConnections } from '../pa/connections.ts';
 import { PaApiError } from '../pa/client.ts';
 import { fetchRepetitions, fetchRunDetail, fetchRunIo, fetchRunsPage } from '../pa/runs.ts';
 import { ENV_ID, tenantGuard } from './common.ts';
@@ -14,9 +15,9 @@ const ACTIVE = new Set(['Running', 'Waiting']);
 type FlowParams = { envId: string; flowId: string };
 type RunParams = FlowParams & { runId: string };
 
-/** Flow detail, run history (detail panel) and per-environment health. */
+/** Flow detail, run history (detail panel), per-environment health, and connections with their usage. */
 export function registerFlowRoutes(app: FastifyInstance, ctx: Ctx) {
-  const { tenants, auth, cache, client, health, fetchImpl } = ctx;
+  const { tenants, auth, cache, client, health, usage, fetchImpl } = ctx;
   const withTenant = tenantGuard(tenants);
 
   /** Validates the ids in the path; answers 400 and returns false when one is malformed */
@@ -36,13 +37,7 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/api/tenants/:id/environments/:envId/flows/:flowId', withTenant<{ refresh?: string }, FlowParams>((t, req, reply) => {
     const { envId, flowId } = req.params;
     if (!valid(reply, req.params)) return;
-    return cache.get({
-      key: cacheKey.flowDetail(t.id, envId, flowId), tenantId: t.id, ttl: TTL.flowDetail, force: req.query.refresh === '1',
-      fetch: () => {
-        const envs = cache.peek<Environment[]>(cacheKey.environments(t.id))?.data;
-        return fetchFlowDetail(client, auth, t, envId, flowId, envs?.find((e) => e.id === envId)?.dataverseUrl ?? null);
-      },
-    });
+    return cache.get({ ...flowDetailEntry(cache, client, auth, t, envId, flowId), force: req.query.refresh === '1' });
   }));
 
   // First page is cached (it also feeds health). ?next=<token> reads further pages directly.
@@ -92,5 +87,29 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/api/tenants/:id/environments/:envId/health', withTenant<unknown, { envId: string }>((t, req, reply) => {
     if (!valid(reply, req.params)) return;
     return health.summary(t, req.params.envId);
+  }));
+
+  app.post('/api/tenants/:id/environments/:envId/health/check', withTenant<unknown, { envId: string }>((t, req, reply) => {
+    if (!valid(reply, req.params)) return;
+    return { started: health.check(t, req.params.envId) };
+  }));
+
+  app.get('/api/tenants/:id/environments/:envId/connections', withTenant<{ refresh?: string }, { envId: string }>((t, req, reply) => {
+    const { envId } = req.params;
+    if (!valid(reply, req.params)) return;
+    return cache.get({
+      key: cacheKey.connections(t.id, envId), tenantId: t.id, ttl: TTL.connections, force: req.query.refresh === '1',
+      fetch: () => fetchConnections(client, t, envId),
+    });
+  }));
+
+  app.get('/api/tenants/:id/environments/:envId/connections/usage', withTenant<unknown, { envId: string }>((t, req, reply) => {
+    if (!valid(reply, req.params)) return;
+    return usage.usage(t, req.params.envId);
+  }));
+
+  app.post('/api/tenants/:id/environments/:envId/connections/usage/scan', withTenant<unknown, { envId: string }>((t, req, reply) => {
+    if (!valid(reply, req.params)) return;
+    return { started: usage.scan(t, req.params.envId) };
   }));
 }

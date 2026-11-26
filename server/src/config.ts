@@ -29,6 +29,9 @@ export const TTL = {
   /** A finished run doesn't change; a running one is re-read every minute */
   runFinished: 24 * 60 * 60,
   runActive: 60,
-  /** The background health check re-reads a flow's runs when they're older than this */
+  /** "Check health" skips flows whose runs were read more recently than this */
   healthRecheck: 30 * 60,
+  connections: 60 * 60,
+  /** "Find usage" re-reads a flow's detail when it's older than this */
+  usageRescan: 24 * 60 * 60,
 };

@@ -14,6 +14,7 @@ import { fetchSolutions } from '../src/pa/solutions.ts';
 import { buildActionTree, compileRules, healthFromRuns, resolveProject, walk, type RunSummary } from '@pab/shared';
 import { envDataHost, fetchRunDetail, fetchRunIo, isIoHost, mapRepetition, mapRun } from '../src/pa/runs.ts';
 import { mapConnections, recurrenceOf } from '../src/pa/detail.ts';
+import { mapConnection } from '../src/pa/connections.ts';
 
 const TENANT = '7198160c-1fdf-4552-a825-9f2ddab1ee96';
 const TOKEN = 'x'.repeat(43);
@@ -393,7 +394,7 @@ describe('runs', () => {
     expect(healthFromRuns([r('Running'), r('Failed'), r('Succeeded')], 'now')).toMatchObject({ status: 'failing', lastStatus: 'Running' });
   });
 
-  it('health job reads runs for each flow in the background and reports progress', async () => {
+  it('health is only read from the cache until a check is asked for', async () => {
     const fetchImpl = vi.fn(async (url: string) => {
       const value = url.includes('/flows/f1/') ? [run('r1', 'Failed')] : [run('r2', 'Succeeded')];
       return new Response(JSON.stringify({ value }), { status: 200 });
@@ -402,12 +403,63 @@ describe('runs', () => {
     await inject('POST', '/api/tenants', { id: TENANT, label: 'Meron', authMode: 'az' });
     await ctx.cache.refresh({ key: `flows:${TENANT}:env`, tenantId: TENANT, ttl: 60, fetch: async () => [{ id: 'f1', state: 'Started' }, { id: 'f2', state: 'Stopped' }] });
     const first = (await inject('GET', `/api/tenants/${TENANT}/environments/env/health`)).json();
-    expect(first).toMatchObject({ pending: 2, total: 2 });
+    expect(first).toMatchObject({ byFlow: {}, pending: 0 });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await inject('POST', `/api/tenants/${TENANT}/environments/env/health/check`)).json()).toEqual({ started: 2 });
     await vi.waitFor(async () => {
       const h = (await inject('GET', `/api/tenants/${TENANT}/environments/env/health`)).json();
       expect(h.pending).toBe(0);
       expect(h.byFlow).toMatchObject({ f1: { status: 'failing' }, f2: { status: 'ok' } });
     });
+    // Checked just now: a second check reads nothing
+    expect((await inject('POST', `/api/tenants/${TENANT}/environments/env/health/check`)).json()).toEqual({ started: 0 });
+  });
+});
+
+describe('connections', () => {
+  it('keeps what tells connections apart and hides secret or internal parameters', () => {
+    const c = mapConnection({
+      name: 'shared-sql-1',
+      properties: {
+        apiId: '/providers/Microsoft.PowerApps/apis/shared_sql', displayName: 'cameron@example.com',
+        statuses: [{ status: 'Error', error: { code: 'Unauthorized', message: 'Token expired' } }],
+        connectionParameters: { server: 'db.example.com', password: 'x', workflowPath: '/subscriptions/1', nested: { a: 1 } },
+        connectionParametersSet: { name: 'oauth' },
+        createdBy: { id: 'u1', displayName: 'Cameron', userPrincipalName: 'cameron@example.com' },
+      },
+    }, 'env');
+    expect(c).toMatchObject({
+      connector: 'sql', displayName: 'cameron@example.com', status: 'Error', statusMessage: 'Token expired',
+      details: ['auth: oauth', 'server: db.example.com'], createdBy: { id: 'u1', name: 'Cameron', email: 'cameron@example.com' },
+    });
+    // Shape seen on a gateway SQL connection: parameters sit in the parameter set as { value }
+    const gw = mapConnection({
+      name: 'shared-sql-2',
+      properties: {
+        apiId: '/providers/Microsoft.PowerApps/apis/shared_sql',
+        connectionParametersSet: {
+          name: 'windowsAuthentication',
+          values: { gateway: { value: { gatewayObjectId: 'g1' } }, server: { value: 'sql01' }, database: { value: 'crm' }, password: { value: 'x' } },
+        },
+      },
+    }, 'env');
+    expect(gw.details).toEqual(['auth: windowsAuthentication', 'server: sql01', 'database: crm', 'via on-premises gateway']);
+  });
+
+  it('usage comes from cached flow details; a scan reads only the missing ones', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes('/connections?')) return new Response(JSON.stringify({ value: [] }), { status: 200 });
+      return new Response(JSON.stringify({ name: 'f2', properties: { connectionReferences: { shared_sql: { id: '/apis/shared_sql', connectionName: 'c2' } } } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const { inject, ctx } = await setup({ fetchImpl });
+    await inject('POST', '/api/tenants', { id: TENANT, label: 'Meron', authMode: 'az' });
+    await ctx.cache.refresh({ key: `flows:${TENANT}:env`, tenantId: TENANT, ttl: 60, fetch: async () => [{ id: 'f1', state: 'Started' }, { id: 'f2', state: 'Stopped' }] });
+    await ctx.cache.refresh({ key: `flow:${TENANT}:env:f1`, tenantId: TENANT, ttl: 60, fetch: async () => ({ connections: [{ connectionName: 'c1' }, { connectionName: null }] }) });
+    const usage = () => inject('GET', `/api/tenants/${TENANT}/environments/env/connections/usage`).then((r) => r.json());
+    expect(await usage()).toEqual({ byConnection: { c1: ['f1'] }, known: 1, flows: 2, pending: 0, scanTotal: 0 });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await inject('POST', `/api/tenants/${TENANT}/environments/env/connections/usage/scan`)).json()).toEqual({ started: 1 });
+    await vi.waitFor(async () => expect(await usage()).toMatchObject({ byConnection: { c1: ['f1'], c2: ['f2'] }, known: 2, pending: 0 }));
   });
 });
 
@@ -431,8 +483,8 @@ describe('flow detail', () => {
       conns, new Map([['pab_sp', 'c1']]),
     );
     expect(viaRef[0]).toMatchObject({ apiName: 'shared_sharepointonline', connectionName: 'c1', connectionReference: 'pab_sp', status: 'Connected' });
-    expect(mapConnections({ x: { connectionReferenceLogicalName: 'pab_unset' } }, conns, new Map([['pab_unset', null]]))[0])
-      .toMatchObject({ status: 'Error', statusMessage: 'The connection reference has no connection' });
+    expect(mapConnections({ x: { connectionReferenceLogicalName: 'pab_unset' } }, conns, new Map([['pab_unset', null]]), new Map([['pab_unset', 'https://dv/ref']]))[0])
+      .toMatchObject({ status: 'Error', statusMessage: 'The connection reference has no connection', connectionReferenceUrl: 'https://dv/ref' });
     expect(recurrenceOf({ triggers: { Recurrence: { type: 'Recurrence', recurrence: { frequency: 'Day', interval: 1, timeZone: 'Romance Standard Time' } } } }))
       .toEqual({ frequency: 'Day', interval: 1, startTime: null, timeZone: 'Romance Standard Time' });
     expect(recurrenceOf({ triggers: { manual: { type: 'Request' } } })).toBeNull();

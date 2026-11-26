@@ -5,7 +5,8 @@ import {
   Badge, Button, Dropdown, Field, MessageBar, MessageBarBody, Option, OverlayDrawer, DrawerBody, DrawerHeader, DrawerHeaderTitle,
   Spinner, Switch, Tab, TabList, Text, Textarea, Tooltip, makeStyles, tokens,
 } from '@fluentui/react-components';
-import { ArrowClockwiseRegular, DismissRegular, EditRegular, HistoryRegular, LinkRegular, OpenRegular } from '@fluentui/react-icons';
+import { ArrowClockwiseRegular, DismissRegular, EditRegular, HistoryRegular, LinkRegular, OpenRegular, PlugConnectedRegular } from '@fluentui/react-icons';
+import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FlowDetail, type RunSummary, type Tenant, cacheKey } from '@pab/shared';
 import { fetchMoreRuns, refreshKey, useFlowDetail, useRuns } from '../api.ts';
@@ -25,6 +26,9 @@ const useStyles = makeStyles({
   facts: { display: 'grid', gridTemplateColumns: '140px 1fr', rowGap: tokens.spacingVerticalS, columnGap: tokens.spacingHorizontalM, alignItems: 'center' },
   key: { color: tokens.colorNeutralForeground3 },
   muted: { color: tokens.colorNeutralForeground3 },
+  connActions: { display: 'flex', alignItems: 'center', gap: '2px' },
+  connSlot: { width: '64px' },
+  connText: { minWidth: 0, overflowWrap: 'anywhere' },
   conn: { display: 'grid', gridTemplateColumns: '1fr auto', gap: tokens.spacingHorizontalS, alignItems: 'center', padding: '4px 0', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   runRow: {
     display: 'grid', gridTemplateColumns: '96px 150px 80px 1fr', gap: tokens.spacingHorizontalM, alignItems: 'center',
@@ -68,7 +72,7 @@ export function FlowPanel({ tenant, envId, flowId, tab, runId, row, projectActio
         </DrawerHeaderTitle>
         <div className={s.badges}>
           {(d ?? row) && <StateBadge r={(d ?? row)!} />}
-          {row && <HealthBadge r={row} />}
+          {row && <HealthBadge r={row} tenantId={tenant.id} />}
           {row?.deprecated && <DeprecatedBadge d={row.deprecated} />}
           {d?.isManaged && <Badge appearance="outline" size="small">managed</Badge>}
           <span style={{ flex: 1 }} />
@@ -111,6 +115,7 @@ function Overview({ tenantId, d, row, error, projectActions }: {
   tenantId: string; d?: FlowDetail | null; row?: FlowRow; error?: string | null; projectActions: ProjectActions;
 }) {
   const s = useStyles();
+  const nav = useNavigate();
   if (!d && error) return <MessageBar intent="error"><MessageBarBody>Couldn't load this flow: {error}</MessageBarBody></MessageBar>;
   if (!d) return <Spinner label="Loading flow" />;
   const rec = d.recurrence;
@@ -149,15 +154,37 @@ function Overview({ tenantId, d, row, error, projectActions }: {
         {d.connections.length === 0 && <Text className={s.muted}>None</Text>}
         {d.connections.map((c) => (
           <div key={c.key} className={s.conn}>
-            <span>
+            <span className={s.connText}>
               {c.displayName}
+              {c.connectionDisplayName && <Text weight="semibold"> · {c.connectionDisplayName}</Text>}
               {c.source === 'Invoker' && <span className={s.muted}> · run-only user's connection</span>}
+              {c.createdBy && <div className={s.muted} style={{ fontSize: tokens.fontSizeBase200 }}>Created by {c.createdBy}</div>}
               {c.connectionReference && <div className={s.muted} style={{ fontSize: tokens.fontSizeBase200 }}>Connection reference {c.connectionReference}</div>}
               {c.statusMessage && <div className={s.error}>{c.statusMessage}</div>}
             </span>
-            <Tooltip content={c.status === 'Unknown' ? "Not visible to you (someone else's connection), or not loaded" : c.status} relationship="description">
-              <Badge appearance="tint" color={c.status === 'Connected' ? 'success' : c.status === 'Error' ? 'danger' : 'subtle'}>{c.status}</Badge>
-            </Tooltip>
+            <span className={s.connActions}>
+              <Tooltip content={c.status === 'Unknown' ? "Not visible to you (someone else's connection), or not loaded" : c.status} relationship="description">
+                <Badge appearance="tint" color={c.status === 'Connected' ? 'success' : c.status === 'Error' ? 'danger' : 'subtle'}>{c.status}</Badge>
+              </Tooltip>
+              {c.connectionName ? (
+                <>
+                  <Tooltip content="Show in the connection browser (other flows using it)" relationship="label">
+                    <Button
+                      appearance="subtle" size="small" icon={<PlugConnectedRegular />} as="a"
+                      href={`/t/${tenantId}/connections/${d.envId}/${encodeURIComponent(c.connectionName)}`}
+                      onClick={(e) => { e.preventDefault(); nav(`/t/${tenantId}/connections/${d.envId}/${encodeURIComponent(c.connectionName!)}`); }}
+                    />
+                  </Tooltip>
+                  <Tooltip content="Open in Power Apps (details, edit, switch account)" relationship="label">
+                    <Button appearance="subtle" size="small" icon={<OpenRegular />} as="a" href={portal.connection(d.envId, c.apiName, c.connectionName)} target="_blank" rel="noreferrer" />
+                  </Tooltip>
+                </>
+              ) : c.connectionReferenceUrl ? (
+                <Tooltip content="Open the connection reference in Dataverse (set its connection)" relationship="label">
+                  <Button appearance="subtle" size="small" icon={<OpenRegular />} as="a" href={c.connectionReferenceUrl} target="_blank" rel="noreferrer" />
+                </Tooltip>
+              ) : <span className={s.connSlot} />}
+            </span>
           </div>
         ))}
         {d.connectionsError && <Text size={200} className={s.muted}>Couldn't read connection status: {d.connectionsError}</Text>}

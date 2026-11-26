@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Badge, Button, Checkbox, Dropdown, Menu, MenuPopover, MenuTrigger, MessageBar, MessageBarBody,
   MessageBarTitle, Option, SearchBox, Skeleton, SkeletonItem, Spinner, Text, Title3, Tooltip, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components';
 import {
-  ArrowDownRegular, ArrowUpRegular, BoxRegular, ChevronDownRegular, DismissRegular, EditRegular, HistoryRegular, LinkRegular,
+  ArrowClockwiseRegular, ArrowDownRegular, HeartPulseRegular, ArrowUpRegular, BoxRegular, ChevronDownRegular, DismissRegular, EditRegular, HistoryRegular, LinkRegular,
   OpenRegular,
 } from '@fluentui/react-icons';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { AssignmentChange, Project, Tenant } from '@pab/shared';
-import { useFlows, useHealth, useMetadata, useSolutions, useTenants } from '../api.ts';
+import { checkHealth, recheckHealth, useFlows, useHealth, useMetadata, useSolutions, useTenants } from '../api.ts';
 import { CopyButton } from '../components/CopyButton.tsx';
 import { HEADER_HEIGHT } from '../components/Header.tsx';
 import {
@@ -24,7 +25,7 @@ import { ProjectSidebar } from '../flows/ProjectSidebar.tsx';
 import { TRIGGER_KINDS } from '../flows/trigger.ts';
 import { useAssign, useDeprecate } from '../flows/useAssign.tsx';
 import { type FlowRow, ROW_HEALTH, useFlowList } from '../flows/useFlowList.ts';
-import { formatDate, portal, timeAgo } from '../util.ts';
+import { formatDate, plural, portal, timeAgo } from '../util.ts';
 
 // Columns: select, name, project, environment², state, health, trigger, connectors¹, solution¹, modified, owner², actions.
 // Smaller windows drop ² columns (class `wide`) first, then ¹ columns (class `medium`), so the actions stay visible.
@@ -92,7 +93,6 @@ const clearAll: Partial<FlowFilters> = {
   q: '', env: [], state: [], health: [], deprecated: '', trigger: [], connector: [], solution: [], project: '', owner: 'all', modified: '',
 };
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Turns a project pick into assignment changes plus a message for the undo toast */
 function toChanges(flowIds: string[], pick: ProjectPick, projects: Project[]): [AssignmentChange[], string] {
@@ -158,6 +158,20 @@ export function FlowsPage() {
     selectAll(false);
   };
 
+  const qc = useQueryClient();
+  const [healthNote, setHealthNote] = useState<string | null>(null);
+  const runHealthCheck = async () => {
+    const started = await checkHealth(qc, tenantId, f.env.length ? f.env : envs.map((e) => e.id)).catch(() => -1);
+    if (started > 0) return;
+    setHealthNote(started === 0 ? 'All checked recently' : "Couldn't start the check");
+    setTimeout(() => setHealthNote(null), 4000);
+  };
+
+  const recheck = (rs: FlowRow[]) => {
+    for (const r of rs) void recheckHealth(tenantId!, r.envId, r.id).catch(() => {});
+    selectAll(false);
+  };
+
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -193,11 +207,20 @@ export function FlowsPage() {
           {loadingEnvs > 0 && !firstLoad && (
             <Spinner size="extra-tiny" label={`Loading ${plural(loadingEnvs, 'environment')}`} labelPosition="after" />
           )}
-          {health.pending > 0 && !firstLoad && (
-            <Tooltip content="Reading the last runs of each flow in the background" relationship="description">
+          {!firstLoad && (health.pending > 0 ? (
+            <Tooltip content="Reading the last runs of each flow, one flow at a time" relationship="description">
               <Spinner size="extra-tiny" label={`Checking health ${health.total - health.pending}/${health.total}`} labelPosition="after" />
             </Tooltip>
-          )}
+          ) : (
+            <Tooltip
+              content={`Reads the last 10 runs of each flow in ${f.env.length ? 'the filtered environments' : 'all environments'} that wasn't checked in the last 30 minutes. Results are kept until the next check.`}
+              relationship="description"
+            >
+              <Button size="small" appearance="subtle" icon={<HeartPulseRegular />} onClick={() => void runHealthCheck()}>
+                {healthNote ?? 'Check health'}
+              </Button>
+            </Tooltip>
+          ))}
         </div>
 
         <div className={s.bar}>
@@ -344,6 +367,7 @@ export function FlowsPage() {
                 />
               </MenuPopover>
             </Menu>
+            <Button icon={<ArrowClockwiseRegular />} onClick={() => recheck(selectedRows)}>Recheck health</Button>
             {selectedRows.some((r) => !r.deprecated) && <Button onClick={() => markDeprecated(selectedRows.filter((r) => !r.deprecated), true)}>Mark deprecated</Button>}
             {selectedRows.some((r) => r.deprecated) && <Button onClick={() => markDeprecated(selectedRows.filter((r) => r.deprecated), false)}>Not deprecated</Button>}
             <Button icon={<DismissRegular />} onClick={() => selectAll(false)}>Clear selection</Button>
@@ -468,7 +492,7 @@ function Row({ r, open, selected, onToggle, tenant, linkTo, meta, onPick, onNewP
       </div>
       <div role="cell" className={mergeClasses(s.cell, s.wide)} title={r.envName}>{r.envName}</div>
       <div role="cell"><StateBadge r={r} /></div>
-      <div role="cell"><HealthBadge r={r} /></div>
+      <div role="cell"><HealthBadge r={r} tenantId={tenant?.id} /></div>
       <div role="cell" className={s.cell} title={r.trigger}>{r.triggerText}</div>
       <div role="cell" className={mergeClasses(s.chips, s.medium)}>
         {r.connectors.slice(0, 3).map((c) => <Badge key={c.name} appearance="tint" color="informative" size="small">{c.displayName}</Badge>)}
