@@ -240,7 +240,7 @@ Most flows talk to SharePoint, so the app reads the flow definition and lists th
 - A "SharePoint sites" column in the list (chips, trigger site marked with a ⚡ icon), a filter and group-by on site, and a site section in the detail panel with an open-site icon button (full URL) per site, plus open-list where a list was found.
 - A **Sites view**: every site found, with the flows that use it. This answers "what breaks if this site or list changes?".
 
-**When it runs:**
+**When it runs** (as built: sites are worked out on request from the cached flow details, so they follow a changed definition as soon as its details are read again; flows not read yet sit in a "Details not read yet" group with a "Read flow details" button. The SharePoint host used for trimming is guessed per environment, not saved. The original plan follows.)
 - A "Scan SharePoint usage" icon button in the detail panel, and "Scan selected" / "Scan all" in the action bar.
 - Results are stored in local metadata with the definition's `lastModifiedTime`. If a flow's definition changes, the result is marked stale and re-scanned the next time the definition refreshes in the background. Once a flow has been scanned, the column stays filled without anyone pressing the button again.
 - Optionally (setting): scan automatically whenever a definition is fetched, which also feeds the definition search in §7.
@@ -385,7 +385,7 @@ Naming rules with live preview, project sidebar, add/remove UX (multi-select act
 Detail panel, connections, on-demand health check, runs list, action tree, lazy inputs/outputs, 5-minute cache.
 Also added: a local "deprecated" flag with a note per flow (panel switch, bulk action, filter, Undo), and connection status for solution flows resolved through Dataverse connection references (an unbound reference shows as an error).
 
-**Phase 4b: SharePoint site extraction (1–2 days)**
+**Phase 4b: SharePoint site extraction (1–2 days)** ✅ built as list groupings: the Flows page has three views (All · By solution · By site, `?view=` in the URL). Groups are collapsible, show the flow count and a health roll-up, and can be selected as a whole; a flow in two solutions or on three sites shows in each group. Sites come from cached flow details, read through the same "Read flow details" scan as connection usage; environment variables are read from Dataverse (1 h cache). The detail panel has a "SharePoint sites" section, and site names are searchable. A Site filter (shown in By site, or while set) works like the Solution filter, and in the grouped views both filters also limit which groups show, so a flow on sites A and B filtered on A shows only under A. Not built: the site column, scan buttons in the panel and action bar, and storing results in local metadata (the cache plays that role). Original scope:
 Definition walker, site/list parsing for both definition formats, environment variable resolution, domain trimming, scan buttons, site column/filter/group-by, Sites view. Unit tests against a handful of real (anonymised) definitions collected in Phase 0.
 
 **Phase 5: Write actions (1–2 days)**

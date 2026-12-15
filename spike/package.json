@@ -2,8 +2,5 @@
   "name": "pa-browser-spike",
   "private": true,
   "type": "module",
-  "description": "Phase 0 API probes. Raw responses go to spike/out/ (gitignored, contains tenant data).",
-  "scripts": {
-    "test": "node --test sp-extract.test.mjs"
-  }
+  "description": "Phase 0 API probes. Raw responses go to spike/out/ (gitignored, contains tenant data)."
 }

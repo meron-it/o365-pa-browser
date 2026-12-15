@@ -37,7 +37,7 @@ export class MsalTokenProvider implements TokenProvider {
     let app = this.apps.get(key);
     if (!app) {
       app = new PublicClientApplication({
-        auth: { clientId: tenant.clientId, authority: `https://login.microsoftonline.com/${tenant.id}` },
+        auth: { clientId: tenant.clientId, authority: `https://login.microsoftonline.com/${tenant.entraId}` },
         cache: { cachePlugin: await this.plugin },
       });
       this.apps.set(key, app);
@@ -46,7 +46,7 @@ export class MsalTokenProvider implements TokenProvider {
   }
 
   private async account(app: PublicClientApplication, tenant: Tenant): Promise<AccountInfo | undefined> {
-    const accounts = (await app.getTokenCache().getAllAccounts()).filter((a) => a.tenantId === tenant.id);
+    const accounts = (await app.getTokenCache().getAllAccounts()).filter((a) => a.tenantId === tenant.entraId);
     return accounts.find((a) => a.username.toLowerCase() === tenant.accountHint?.toLowerCase()) ?? accounts[0];
   }
 
@@ -84,7 +84,9 @@ export class MsalTokenProvider implements TokenProvider {
 
   async logout(tenant: Tenant) {
     const app = await this.app(tenant);
-    for (const a of (await app.getTokenCache().getAllAccounts()).filter((x) => x.tenantId === tenant.id))
+    // Another login on the same tenant may share this cache: with a user set, only that user is signed out
+    const hint = tenant.accountHint?.toLowerCase();
+    for (const a of (await app.getTokenCache().getAllAccounts()).filter((x) => x.tenantId === tenant.entraId && (!hint || x.username.toLowerCase() === hint)))
       await app.getTokenCache().removeAccount(a);
   }
 }

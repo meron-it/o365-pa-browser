@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  Badge, Button, Checkbox, Dropdown, Menu, type MenuButtonProps, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarBody,
-  MessageBarTitle, Option, SearchBox, SplitButton, Skeleton, SkeletonItem, Spinner, Text, Title3, Tooltip, makeStyles, mergeClasses, tokens,
+  Badge, Button, Checkbox, Dropdown, Menu, type MenuButtonProps, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarActions, MessageBarBody,
+  MessageBarTitle, Option, SearchBox, SplitButton, Tab, TabList, Skeleton, SkeletonItem, Spinner, Text, Title3, Tooltip, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components';
 import {
   ArrowClockwiseRegular, ArrowDownRegular, HeartPulseRegular, ArrowUpRegular, BoxRegular, ChevronDownRegular, DismissRegular, EditRegular, HistoryRegular, LinkRegular,
@@ -11,14 +11,16 @@ import {
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { type AssignmentChange, type Project, type Tenant, UNHEALTHY } from '@pab/shared';
-import { checkHealth, recheckHealth, useFlows, useHealth, useMetadata, useSolutions, useTenants } from '../api.ts';
+import { checkHealth, recheckHealth, scanConnectionUsage, useFlows, useHealth, useMetadata, useSites, useSolutions, useTenants } from '../api.ts';
 import { CopyButton } from '../components/CopyButton.tsx';
 import { HEADER_HEIGHT } from '../components/Header.tsx';
 import {
   DeprecatedBadge, HEALTH_LABEL, HealthBadge, IconLink, ProjectCell, type ProjectActions, RecheckHealthButton, STATE_LABEL, SolutionBadge, SolutionLink, StateBadge,
 } from '../flows/FlowBits.tsx';
-import { type DeprecatedMode, type FlowFilters, NO_PROJECT, NO_SOLUTION, type SortKey, activeFilterCount, useFlowFilters } from '../flows/filters.ts';
+import { type DeprecatedMode, type FlowFilters, type FlowView, NO_PROJECT, NO_SOLUTION, SITE_DYNAMIC, SITE_NONE, SITE_UNREAD, type SortKey, activeFilterCount, useFlowFilters } from '../flows/filters.ts';
 import { FlowPanel, PANEL_WIDTH, type PanelTab } from '../flows/FlowPanel.tsx';
+import { GroupHeader } from '../flows/GroupHeader.tsx';
+import { type FlowGroup, buildGroups } from '../flows/groups.ts';
 import { ProjectDialog } from '../flows/ProjectDialog.tsx';
 import { type ProjectPick, ProjectMenuList } from '../flows/ProjectMenu.tsx';
 import { ProjectSidebar } from '../flows/ProjectSidebar.tsx';
@@ -30,9 +32,9 @@ import { formatDate, plural, portal, timeAgo } from '../util.ts';
 // Columns: select, name, project, environment², state, health, trigger, connectors¹, solution¹, modified, owner², actions.
 // Smaller windows drop ² columns (class `wide`) first, then ¹ columns (class `medium`), so the actions stay visible.
 const COLUMNS = '28px minmax(240px, 3fr) minmax(110px, 1fr) minmax(100px, 0.8fr) 88px 104px minmax(100px, 1fr) minmax(130px, 1.2fr) minmax(100px, 1fr) 90px 64px 204px';
-const MEDIUM = '@media (max-width: 1700px)';
+const MEDIUM = '@media (max-width: 1780px)';
 const COLUMNS_MEDIUM = '28px minmax(220px, 3fr) minmax(110px, 1fr) 88px 104px minmax(100px, 1fr) minmax(130px, 1.2fr) minmax(100px, 1fr) 90px 204px';
-const NARROW = '@media (max-width: 1460px)';
+const NARROW = '@media (max-width: 1570px)';
 const COLUMNS_NARROW = '28px minmax(200px, 3fr) minmax(100px, 1fr) 88px 104px minmax(90px, 1fr) 90px 204px';
 
 const useStyles = makeStyles({
@@ -40,6 +42,7 @@ const useStyles = makeStyles({
   head: { display: 'flex', alignItems: 'baseline', gap: tokens.spacingHorizontalM, marginBottom: tokens.spacingVerticalM },
   muted: { color: tokens.colorNeutralForeground3 },
   menuHint: { fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3, maxWidth: '300px', whiteSpace: 'normal' },
+  views: { marginBottom: tokens.spacingVerticalS },
   bar: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacingHorizontalS, marginBottom: tokens.spacingVerticalM },
   search: { minWidth: '280px', flex: '1 1 280px', maxWidth: '480px' },
   filter: { minWidth: '140px' },
@@ -91,7 +94,7 @@ const FIRST_DIR: Record<SortKey, 'asc' | 'desc'> = {
 };
 
 const clearAll: Partial<FlowFilters> = {
-  q: '', env: [], state: [], health: [], deprecated: '', trigger: [], connector: [], solution: [], project: '', owner: 'all', modified: '',
+  q: '', env: [], state: [], health: [], deprecated: '', trigger: [], connector: [], solution: [], site: [], project: '', owner: 'all', modified: '',
 };
 
 
@@ -113,8 +116,17 @@ export function FlowsPage() {
   const meta = useMetadata(tenantId);
   const sols = useSolutions(tenantId, envs);
   const health = useHealth(tenantId, envs);
+  const sites = useSites(tenantId, envs);
   const { filters: f, update, clear } = useFlowFilters(tenantId);
-  const { rows, visible, facets } = useFlowList(flows, envs, meta, sols, health.byFlow, f);
+  const { rows, visible, facets } = useFlowList(flows, envs, meta, sols, health.byFlow, f, sites.byFlow);
+  const groups = useMemo(() => buildGroups(f, visible), [f, visible]);
+  /** Collapsed group keys */
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const toggleGroup = useCallback((key: string) => setCollapsed((cur) => {
+    const next = new Set(cur);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  }), []);
   const assign = useAssign(tenantId);
   const deprecate = useDeprecate(tenantId);
 
@@ -147,6 +159,12 @@ export function FlowsPage() {
   }, [visible]);
   const allSelected = visible.length > 0 && selectedRows.length === visible.length;
   const selectAll = useCallback((on: boolean) => setSelected(on ? new Set(visible.map((r) => r.key)) : new Set()), [visible]);
+  /** Selects or deselects the flows of one group */
+  const selectRows = useCallback((rs: FlowRow[], on: boolean) => setSelected((cur) => {
+    const next = new Set(cur);
+    for (const r of rs) if (on) next.add(r.key); else next.delete(r.key);
+    return next;
+  }), []);
 
   const pick = useCallback((flowIds: string[], p: ProjectPick) => {
     const [changes, message] = toChanges(flowIds, p, meta.projects);
@@ -168,6 +186,14 @@ export function FlowsPage() {
     if (started > 0) return;
     setHealthNote(started === 0 ? (only ? 'No unhealthy flows' : 'All checked recently') : "Couldn't start the check");
     setTimeout(() => setHealthNote(null), 4000);
+  };
+
+  const [readNote, setReadNote] = useState<string | null>(null);
+  const readDetails = async () => {
+    const started = await scanConnectionUsage(qc, tenantId, checkEnvs).catch(() => -1);
+    if (started > 0) return;
+    setReadNote(started === 0 ? 'All read in the last day' : "Couldn't start");
+    setTimeout(() => setReadNote(null), 4000);
   };
 
   const recheck = (rs: FlowRow[]) => {
@@ -242,6 +268,12 @@ export function FlowsPage() {
           ))}
         </div>
 
+        <TabList size="small" selectedValue={f.view} onTabSelect={(_, d) => update({ view: d.value as FlowView })} className={s.views}>
+          <Tab value="all">All</Tab>
+          <Tab value="solution">By solution</Tab>
+          <Tab value="site">By site</Tab>
+        </TabList>
+
         <div className={s.bar}>
           <SearchBox
             ref={searchRef}
@@ -283,6 +315,12 @@ export function FlowsPage() {
                 [NO_SOLUTION, `Not in a solution (${facets.solutions.get(NO_SOLUTION) ?? 0})`],
                 ...sols.all.map(({ solution: x }): [string, string] => [x.id, `${x.name} (${facets.solutions.get(x.id) ?? 0})`]),
               ]}
+            />
+          )}
+          {(f.view === 'site' || f.site.length > 0) && (
+            <MultiFilter
+              label="Site" selected={f.site} onChange={(site) => update({ site })}
+              options={siteOptions(facets.sites)}
             />
           )}
           <Dropdown
@@ -328,6 +366,26 @@ export function FlowsPage() {
           </div>
         )}
 
+        {f.view === 'site' && !firstLoad && (sites.known < sites.flows || sites.pending > 0 || sites.envVarsErrors.length > 0) && (
+          <div className={s.messages}>
+            <MessageBar intent={sites.envVarsErrors.length ? 'warning' : 'info'}>
+              <MessageBarBody>
+                {sites.known < sites.flows || sites.pending > 0
+                  ? `Sites come from each flow's details. ${sites.known} of ${sites.flows} flows are read; the rest are under "Details not read yet". Reading takes one flow at a time.`
+                  : ''}
+                {sites.envVarsErrors.length > 0 && ` Couldn't read the environment variables, so sites set through them show as dynamic: ${sites.envVarsErrors[0]}`}
+              </MessageBarBody>
+              {(sites.known < sites.flows || sites.pending > 0) && (
+                <MessageBarActions>
+                  {sites.pending > 0
+                    ? <Spinner size="extra-tiny" label={`Reading ${sites.scanTotal - sites.pending}/${sites.scanTotal}`} labelPosition="after" />
+                    : <Button onClick={() => void readDetails()}>{readNote ?? `Read flow details (${sites.flows - sites.known})`}</Button>}
+                </MessageBarActions>
+              )}
+            </MessageBar>
+          </div>
+        )}
+
         <div role="table" aria-label="Flows" aria-rowcount={visible.length}>
           <div role="row" className={mergeClasses(s.grid, s.header)}>
             <div role="columnheader">
@@ -364,7 +422,9 @@ export function FlowsPage() {
             </div>
           ) : (
             <FlowRows
-              rows={visible} tenant={tenant} selected={selected} onToggle={toggle} openId={flowId}
+              rows={visible} groups={f.view === 'all' ? null : groups} collapsed={collapsed} onToggleGroup={toggleGroup} onSelectRows={selectRows}
+              multiEnv={envs.length > 1}
+              tenant={tenant} selected={selected} onToggle={toggle} openId={flowId}
               linkTo={(r) => flowPath(r.envId, r.id)} {...projectActions}
             />
           )}
@@ -414,6 +474,17 @@ export function FlowsPage() {
   );
 }
 
+const SITE_SPECIAL: [string, string][] = [[SITE_DYNAMIC, 'Dynamic site'], [SITE_NONE, 'No SharePoint'], [SITE_UNREAD, 'Details not read yet']];
+
+/** Sites by name, then the special values, each with its flow count */
+function siteOptions(sites: Map<string, { label: string; n: number }>): [string, string][] {
+  const special = new Set(SITE_SPECIAL.map(([k]) => k));
+  const named = [...sites].filter(([k]) => !special.has(k))
+    .sort((a, b) => a[1].label.localeCompare(b[1].label, undefined, { sensitivity: 'base', numeric: true }))
+    .map(([k, { label, n }]): [string, string] => [k, `${label} (${n})`]);
+  return [...named, ...SITE_SPECIAL.flatMap(([k, l]): [string, string][] => (sites.has(k) ? [[k, `${l} (${sites.get(k)!.n})`]] : []))];
+}
+
 function MultiFilter({ label, options, selected, onChange }: {
   label: string; options: [string, string][]; selected: string[]; onChange: (v: string[]) => void;
 }) {
@@ -454,29 +525,54 @@ interface RowActions extends ProjectActions {
   linkTo: (r: FlowRow) => string;
 }
 
-function FlowRows({ rows, selected, onToggle, ...actions }: RowActions & {
+type Item = { kind: 'group'; key: string; g: FlowGroup } | { kind: 'row'; key: string; r: FlowRow; index: number };
+
+/** The rows, or with groups: a header per group followed by its rows (unless collapsed). Virtualized either way. */
+function FlowRows({ rows, groups, collapsed, onToggleGroup, onSelectRows, multiEnv, selected, onToggle, ...actions }: RowActions & {
   rows: FlowRow[]; selected: Set<string>; onToggle: (index: number, range: boolean) => void;
+  groups: FlowGroup[] | null; collapsed: Set<string>; onToggleGroup: (key: string) => void;
+  onSelectRows: (rows: FlowRow[], on: boolean) => void; multiEnv: boolean;
 }) {
+  const items = useMemo<Item[]>(() => {
+    if (!groups) return rows.map((r, index) => ({ kind: 'row', key: r.key, r, index }));
+    // Selection (shift-click ranges) works on the position in the flat list
+    const indexOf = new Map(rows.map((r, i) => [r.key, i]));
+    return groups.flatMap((g): Item[] => [
+      { kind: 'group', key: `g:${g.key}`, g },
+      ...(collapsed.has(g.key) ? [] : g.rows.map((r): Item => ({ kind: 'row', key: `${g.key}|${r.key}`, r, index: indexOf.get(r.key)! }))),
+    ]);
+  }, [rows, groups, collapsed]);
+
   const listRef = useRef<HTMLDivElement>(null);
   const v = useWindowVirtualizer({
-    count: rows.length,
-    estimateSize: () => 56,
+    count: items.length,
+    estimateSize: (i) => (items[i]!.kind === 'group' ? 48 : 56),
     overscan: 10,
     scrollMargin: listRef.current?.offsetTop ?? 0,
-    getItemKey: (i) => rows[i]!.key,
+    getItemKey: (i) => items[i]!.key,
   });
   return (
     <div ref={listRef} style={{ height: v.getTotalSize(), position: 'relative' }}>
-      {v.getVirtualItems().map((item) => (
-        <div
-          key={item.key}
-          data-index={item.index}
-          ref={v.measureElement}
-          style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${item.start - v.options.scrollMargin}px)` }}
-        >
-          <Row r={rows[item.index]!} open={actions.openId === rows[item.index]!.id} selected={selected.has(item.key as string)} onToggle={(range) => onToggle(item.index, range)} {...actions} />
-        </div>
-      ))}
+      {v.getVirtualItems().map((vi) => {
+        const it = items[vi.index]!;
+        return (
+          <div
+            key={vi.key}
+            data-index={vi.index}
+            ref={v.measureElement}
+            style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start - v.options.scrollMargin}px)` }}
+          >
+            {it.kind === 'group' ? (
+              <GroupHeader
+                g={it.g} open={!collapsed.has(it.g.key)} onToggle={() => onToggleGroup(it.g.key)} multiEnv={multiEnv}
+                selected={it.g.rows.filter((r) => selected.has(r.key)).length} onSelect={(on) => onSelectRows(it.g.rows, on)}
+              />
+            ) : (
+              <Row r={it.r} open={actions.openId === it.r.id} selected={selected.has(it.r.key)} onToggle={(range) => onToggle(it.index, range)} {...actions} />
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { Tenant } from '@pab/shared';
 import { buildApp } from '../src/app.ts';
-import { parseAzError } from '../src/auth/az.ts';
+import { azEnv, azLoginCommand, parseAzError } from '../src/auth/az.ts';
+import { homedir } from 'node:os';
 import type { Auth } from '../src/auth/index.ts';
 import { AuthRequiredError } from '../src/auth/types.ts';
 import { FAILURE_BACKOFF_MS, SwrCache } from '../src/cache.ts';
@@ -88,12 +89,19 @@ describe('security', () => {
 });
 
 describe('tenants', () => {
-  it('creates read-only by default, rejects duplicates and invalid input', async () => {
+  it('creates read-only by default, a second login on the same tenant, and rejects invalid input', async () => {
     const { inject } = await setup();
     const r = await inject('POST', '/api/tenants', { id: TENANT, label: 'Meron', authMode: 'az' });
     expect(r.statusCode).toBe(201);
-    expect(r.json().readOnly).toBe(true);
-    expect((await inject('POST', '/api/tenants', { id: TENANT, label: 'Again', authMode: 'az' })).statusCode).toBe(409);
+    expect(r.json()).toMatchObject({ id: TENANT, entraId: TENANT, readOnly: true });
+    // Same Entra tenant again: its own local id (own cache and projects), signing in to the same tenant
+    const second = await inject('POST', '/api/tenants', { id: TENANT, label: 'Meron (other user)', authMode: 'az', azConfigDir: '~/.azure-2' });
+    expect(second.statusCode).toBe(201);
+    expect(second.json().id).not.toBe(TENANT);
+    expect(second.json().entraId).toBe(TENANT);
+    expect(azLoginCommand(second.json())).toBe(`AZURE_CONFIG_DIR=~/.azure-2 az login --tenant ${TENANT} --allow-no-subscriptions`);
+    expect((await inject('GET', '/api/tenants')).json()).toHaveLength(2);
+    expect(azEnv('~/.azure-2').AZURE_CONFIG_DIR).toBe(`${homedir()}/.azure-2`);
     const bad = await inject('POST', '/api/tenants', { id: 'nope', label: 'X', authMode: 'msal' });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error).toMatch(/GUID/);
@@ -424,7 +432,7 @@ describe('runs', () => {
     });
     // Checked just now: a second check reads nothing, but "unhealthy only" rechecks the failing one
     expect((await inject('POST', `/api/tenants/${TENANT}/environments/env/health/check`)).json()).toEqual({ started: 0 });
-    fetchImpl.mockClear();
+    vi.mocked(fetchImpl).mockClear();
     expect((await inject('POST', `/api/tenants/${TENANT}/environments/env/health/check?only=unhealthy`)).json()).toEqual({ started: 1 });
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
     expect(String((fetchImpl as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![0])).toContain('/flows/f1/');
@@ -489,6 +497,28 @@ describe('connections', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     expect((await inject('POST', `/api/tenants/${TENANT}/environments/env/connections/usage/scan`)).json()).toEqual({ started: 1 });
     await vi.waitFor(async () => expect(await usage()).toMatchObject({ byConnection: { c1: ['f1'], c2: ['f2'] }, known: 2, pending: 0 }));
+  });
+
+  it('SharePoint sites come from the same cached flow details, relative to the main host', async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const { inject, ctx } = await setup({ fetchImpl });
+    await inject('POST', '/api/tenants', { id: TENANT, label: 'Meron', authMode: 'az' });
+    await ctx.cache.refresh({ key: `flows:${TENANT}:env`, tenantId: TENANT, ttl: 60, fetch: async () => [{ id: 'f1' }, { id: 'f2' }, { id: 'f3' }] });
+    const getItems = (site: string) => ({
+      type: 'OpenApiConnection',
+      inputs: { host: { connectionName: 'shared_sharepointonline', operationId: 'GetItems' }, parameters: { dataset: site, table: 'Tasks' } },
+    });
+    await ctx.cache.refresh({
+      key: `flow:${TENANT}:env:f1`, tenantId: TENANT, ttl: 60,
+      fetch: async () => ({ connections: [], definition: { actions: { A: getItems('https://contoso.sharepoint.com/sites/HR/Lists/Tasks') } } }),
+    });
+    await ctx.cache.refresh({ key: `flow:${TENANT}:env:f2`, tenantId: TENANT, ttl: 60, fetch: async () => ({ connections: [], definition: { actions: {} } }) });
+    const r = (await inject('GET', `/api/tenants/${TENANT}/environments/env/sites`)).json();
+    expect(r).toMatchObject({ tenantRoot: 'https://contoso.sharepoint.com', known: 2, flows: 3, pending: 0, envVarsError: null });
+    expect(r.byFlow.f1).toMatchObject([{ site: 'https://contoso.sharepoint.com/sites/HR', display: '/sites/HR', operations: [{ list: 'Tasks', op: 'GetItems' }] }]);
+    expect(r.byFlow.f2).toEqual([]);
+    expect(r.byFlow.f3).toBeUndefined();
+    expect(fetchImpl).not.toHaveBeenCalled(); // no Dataverse in this environment, so no env var call
   });
 });
 

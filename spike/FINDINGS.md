@@ -18,7 +18,7 @@ Run order: `01-environments` → `02-flows` → `03-flow-detail` / `04-runs` / `
 | 8 | Dataverse solutions | ✅ One call: `solutioncomponents?$filter=objectid eq {workflowEntityId}&$expand=solutionid(...)`. Bulk: `componenttype eq 29` + `solutions`. Env vars: `environmentvariabledefinitions?$expand=environmentvariabledefinition_environmentvariablevalue`. |
 | 9 | Rename / create / copy / save-as | ✅ Run in `meron-crm-sandbox`; all throwaway flows deleted afterwards (verified: 0 left). See "Write actions" below. |
 | 10 | Portal deep links | ⏸ Candidates printed by `08-links.mjs`. Not verified: the built-in browser is signed in as another account, and `?tenantId=` **did not** switch accounts (the portal said "not permitted in this environment"). |
-| 11 | SharePoint fixtures | ✅ 2 real definitions (anonymised) + synthetic cases. Extractor `sp-extract.mjs` with 6 passing tests. |
+| 11 | SharePoint fixtures | ✅ 2 real definitions (anonymised) + synthetic cases. Extractor now in `shared/src/sharepoint.ts`; tests and fixtures in `server/test/` (Phase 4b). |
 
 ## Field map (flow list and detail)
 

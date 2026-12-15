@@ -1,7 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type {
-  AssignmentChange, AuthStatus, AzAccountOption, Cached, Connection, ConnectionUsage, DeprecationChange, EnvHealth, EnvSolutions, Environment, FlowDetail,
+  AssignmentChange, AuthStatus, AzAccountOption, Cached, Connection, ConnectionUsage, DeprecationChange, EnvHealth, EnvSites, EnvSolutions, Environment, FlowDetail, FlowSite,
   FlowHealth, FlowSummary, Metadata, NamingRule, Project, RunDetail, RunIo, RunRepetition, RunsPage, SolutionRef, Tenant, TenantInput,
 } from '@pab/shared';
 import { cacheKey } from '@pab/shared';
@@ -129,8 +129,9 @@ export function useFlows(tenantId: string | undefined) {
   };
 }
 
+/** Read fresh each time the dialog opens, so an `az login` done meanwhile shows up */
 export const useAzAccounts = (enabled: boolean) =>
-  useQuery({ queryKey: ['az-accounts'], queryFn: () => api<AzAccountOption[]>('/api/az/accounts'), enabled, staleTime: 60_000 });
+  useQuery({ queryKey: ['az-accounts'], queryFn: () => api<AzAccountOption[]>('/api/az/accounts'), enabled, staleTime: 0, refetchOnMount: 'always' });
 
 export function useTenantMutations() {
   const qc = useQueryClient();
@@ -349,6 +350,36 @@ export async function scanConnectionUsage(qc: QueryClient, tenantId: string, env
   const started = await Promise.all(envIds.map((id) => api<{ started: number }>(`/api/tenants/${tenantId}/environments/${id}/connections/usage/scan`, { method: 'POST' })));
   await qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'cached' && String(q.queryKey[1]).startsWith(`connusage:${tenantId}:`) });
   return started.reduce((n, r) => n + r.started, 0);
+}
+
+/** SharePoint sites per flow, from cached flow details (scanConnectionUsage reads the missing ones) */
+export function useSites(tenantId: string | undefined, envs: Environment[]) {
+  const results = useQueries({
+    queries: envs.map((e) => {
+      const url = `/api/tenants/${tenantId}/environments/${e.id}/sites`;
+      return {
+        // Under 'cached': refetched when a flow detail, the env vars or scan progress land (see events.ts)
+        queryKey: ['cached', cacheKey.sites(tenantId!, e.id)],
+        queryFn: () => api<EnvSites>(url),
+        meta: { url },
+        staleTime: Infinity,
+        enabled: !!tenantId,
+      };
+    }),
+    combine: (rs) => rs.map((r) => r.data),
+  });
+  return useMemo(() => {
+    const byFlow = new Map<string, FlowSite[]>();
+    let known = 0, flows = 0, pending = 0, scanTotal = 0;
+    const envVarsErrors: string[] = [];
+    for (const x of results) {
+      if (!x) continue;
+      for (const [id, sites] of Object.entries(x.byFlow)) byFlow.set(id, sites);
+      known += x.known; flows += x.flows; pending += x.pending; scanTotal += x.scanTotal;
+      if (x.envVarsError) envVarsErrors.push(x.envVarsError);
+    }
+    return { byFlow, known, flows, pending, scanTotal, envVarsErrors };
+  }, [results]);
 }
 
 // ---- Flow detail and run history ----

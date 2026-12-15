@@ -8,13 +8,14 @@ import {
 import { ArrowClockwiseRegular, DismissRegular, EditRegular, HistoryRegular, LinkRegular, OpenRegular, PlugConnectedRegular } from '@fluentui/react-icons';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { type FlowDetail, type RunSummary, type Tenant, cacheKey } from '@pab/shared';
+import { type FlowDetail, type FlowSite, type RunSummary, type Tenant, cacheKey } from '@pab/shared';
 import { fetchMoreRuns, refreshKey, useFlowDetail, useRuns } from '../api.ts';
 import { CopyButton } from '../components/CopyButton.tsx';
-import { formatDate, portal, timeAgo } from '../util.ts';
+import { formatDate, plural, portal, timeAgo } from '../util.ts';
 import {
   DeprecatedBadge, HealthBadge, IconLink, ProjectCell, type ProjectActions, RecheckHealthButton, RunStatusBadge, SolutionBadge, SolutionLink, StateBadge,
 } from './FlowBits.tsx';
+import { shownVia } from './groups.ts';
 import { duration, RunView } from './RunView.tsx';
 import { useDeprecate } from './useAssign.tsx';
 import type { FlowRow } from './useFlowList.ts';
@@ -191,8 +192,47 @@ function Overview({ tenantId, d, row, error, projectActions }: {
         {d.connectionsError && <Text size={200} className={s.muted}>Couldn't read connection status: {d.connectionsError}</Text>}
       </div>
 
+      {row && <Sites sites={row.sites} />}
+
       {row && <DeprecationEditor tenantId={tenantId} row={row} />}
     </>
+  );
+}
+
+/** SharePoint sites the flow uses (from its definition), with lists and how each site was found */
+function Sites({ sites }: { sites: FlowSite[] | null }) {
+  const s = useStyles();
+  return (
+    <div className={s.section}>
+      <Text weight="semibold">SharePoint sites</Text>
+      {sites === null && <Text className={s.muted}>Reading…</Text>}
+      {sites?.length === 0 && <Text className={s.muted}>None</Text>}
+      {sites?.map((x) => {
+        const lists = [...new Set(x.operations.flatMap((o) => (o.list && o.list !== 'dynamic' ? [o.list] : [])))];
+        const via = shownVia(x.via);
+        return (
+          <div key={x.site ?? `dyn:${x.expr}`} className={s.conn}>
+            <span className={s.connText}>
+              {x.site ? <Text weight="semibold" title={x.site}>{x.display}</Text> : (
+                <Tooltip content={x.expr ?? 'Set at run time'} relationship="description"><Text weight="semibold">Dynamic site</Text></Tooltip>
+              )}
+              {x.inTrigger && <span className={s.muted}> · trigger</span>}
+              {via.length > 0 && <span className={s.muted}> · via {via.join(', ')}</span>}
+              <div className={s.muted} style={{ fontSize: tokens.fontSizeBase200 }}>
+                {plural(x.operations.length, 'operation')}{lists.length > 0 ? ` · ${lists.join(', ')}` : ''}
+              </div>
+            </span>
+            <span className={s.connActions}>
+              {x.site ? (
+                <Tooltip content="Open the site" relationship="label">
+                  <Button appearance="subtle" size="small" icon={<OpenRegular />} as="a" href={x.site} target="_blank" rel="noreferrer" />
+                </Tooltip>
+              ) : <span className={s.connSlot} />}
+            </span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

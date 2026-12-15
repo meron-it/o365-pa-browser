@@ -32,6 +32,8 @@ export const TTL = {
   /** "Check health" skips flows whose runs were read more recently than this */
   healthRecheck: 30 * 60,
   connections: 60 * 60,
+  /** Dataverse environment variables (resolve SharePoint sites of solution flows) */
+  envVars: 60 * 60,
   /** "Find usage" re-reads a flow's detail when it's older than this */
   usageRescan: 24 * 60 * 60,
 };

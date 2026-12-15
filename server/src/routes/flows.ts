@@ -18,7 +18,7 @@ type RunParams = FlowParams & { runId: string };
 
 /** Flow detail, run history (detail panel), per-environment health, and connections with their usage. */
 export function registerFlowRoutes(app: FastifyInstance, ctx: Ctx) {
-  const { tenants, auth, cache, client, health, usage, fetchImpl } = ctx;
+  const { tenants, auth, cache, client, health, usage, sites, fetchImpl } = ctx;
   const withTenant = tenantGuard(tenants);
 
   /** Validates the ids in the path; answers 400 and returns false when one is malformed */
@@ -110,5 +110,11 @@ export function registerFlowRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post('/api/tenants/:id/environments/:envId/connections/usage/scan', withTenant<unknown, { envId: string }>((t, req, reply) => {
     if (!valid(reply, req.params)) return;
     return { started: usage.scan(t, req.params.envId) };
+  }));
+
+  // SharePoint sites per flow, from cached flow details (the usage scan above reads the missing ones)
+  app.get('/api/tenants/:id/environments/:envId/sites', withTenant<unknown, { envId: string }>((t, req, reply) => {
+    if (!valid(reply, req.params)) return;
+    return sites.sites(t, req.params.envId);
   }));
 }

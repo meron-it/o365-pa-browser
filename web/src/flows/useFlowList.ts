@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
 import MiniSearch from 'minisearch';
 import {
-  type Deprecation, type Environment, type FlowHealth, type FlowSummary, type Metadata, type Project, type ProjectSource, type SolutionRef,
+  type Deprecation, type Environment, type FlowHealth, type FlowSite, type FlowSummary, type Metadata, type Project, type ProjectSource, type SolutionRef,
   compileRules, resolveProject,
 } from '@pab/shared';
 import type { FlowSolutions } from '../api.ts';
-import { type FlowFilters, NO_PROJECT, NO_SOLUTION, type SortKey } from './filters.ts';
+import { type FlowFilters, NO_PROJECT, NO_SOLUTION, type SortKey, siteKeys } from './filters.ts';
 import { type TriggerKind, triggerKind, triggerLabel } from './trigger.ts';
 
 /** Health as shown in the list: suspension wins over run results; 'unchecked' until the background check got to it */
@@ -23,6 +23,8 @@ export interface FlowRow extends FlowSummary {
   rowHealth: RowHealth;
   health: FlowHealth | null;
   deprecated: Deprecation | null;
+  /** SharePoint sites, or null while the flow's details weren't read */
+  sites: FlowSite[] | null;
 }
 
 const STATE_ORDER: Record<string, number> = { Suspended: 0, Started: 1, Stopped: 2 };
@@ -50,11 +52,13 @@ const SEARCH_FIELDS: Record<string, (r: FlowRow) => string> = {
   solutions: (r) => r.solutions.map((s) => s.name).join(' '),
   connectors: (r) => r.connectors.map((c) => c.displayName).join(' '),
   triggerText: (r) => r.triggerText,
+  sites: (r) => (r.sites ?? []).map((x) => x.display).join(' '),
 };
 
 /** Joins flows with environments, projects and solutions, then search -> filter -> sort. Also returns the values available per filter. */
 export function useFlowList(
   flows: FlowSummary[], envs: Environment[], meta: Metadata, sols: FlowSolutions, health: Map<string, FlowHealth>, f: FlowFilters,
+  sites: Map<string, FlowSite[]>,
 ) {
   const rows = useMemo<FlowRow[]>(() => {
     const envName = new Map(envs.map((e) => [e.id, e.name]));
@@ -75,9 +79,10 @@ export function useFlowList(
         rowHealth: x.state === 'Suspended' ? 'suspended' : h?.status ?? 'unchecked',
         health: h,
         deprecated: meta.deprecated[x.id] ?? null,
+        sites: sites.get(x.id) ?? null,
       };
     });
-  }, [flows, envs, meta, sols, health]);
+  }, [flows, envs, meta, sols, health, sites]);
 
   const index = useMemo(() => {
     const ms = new MiniSearch<FlowRow>({
@@ -97,6 +102,8 @@ export function useFlowList(
     const triggers = new Map<TriggerKind, number>();
     const solutions = new Map<string, number>();
     const projects = new Map<string, number>();
+    /** Site key -> display name and flow count */
+    const sites = new Map<string, { label: string; n: number }>();
     const healths = new Map<RowHealth, number>();
     let deprecated = 0;
     for (const r of rows) {
@@ -108,9 +115,13 @@ export function useFlowList(
       if (r.solutions.length === 0) count(solutions, NO_SOLUTION);
       for (const s of r.solutions) count(solutions, s.id);
       count(projects, r.project?.id ?? NO_PROJECT);
+      for (const k of siteKeys(r.sites)) {
+        const e = sites.get(k) ?? { label: r.sites?.find((x) => x.site?.toLowerCase() === k)?.display ?? k, n: 0 };
+        sites.set(k, { ...e, n: e.n + 1 });
+      }
     }
     const sorted = <K extends string>(m: Map<K, number>) => [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    return { connectors: sorted(connectors), states: sorted(states), triggers: sorted(triggers), solutions, projects, healths, deprecated };
+    return { connectors: sorted(connectors), states: sorted(states), triggers: sorted(triggers), solutions, sites, projects, healths, deprecated };
   }, [rows]);
 
   const visible = useMemo(() => {
@@ -129,6 +140,7 @@ export function useFlowList(
         inList(f.trigger, r.triggerKind) &&
         (f.connector.length === 0 || r.connectors.some((c) => f.connector.includes(c.displayName))) &&
         (f.solution.length === 0 || (r.solutions.length === 0 ? f.solution.includes(NO_SOLUTION) : r.solutions.some((s) => f.solution.includes(s.id)))) &&
+        (f.site.length === 0 || siteKeys(r.sites).some((k) => f.site.includes(k))) &&
         (f.owner === 'all' || (f.owner === 'mine') === r.mine) &&
         (!since || Date.parse(r.lastModifiedTime ?? '') >= since),
     );

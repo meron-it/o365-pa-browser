@@ -15,6 +15,7 @@ import { ConnectionUsageJob } from './connections.ts';
 import { HealthJob } from './health.ts';
 import { MetadataRepo } from './metadata.ts';
 import { registerSecurity } from './security.ts';
+import { SitesJob } from './sites.ts';
 import { FlowSweep } from './sweep.ts';
 import { TenantRepo } from './tenants.ts';
 
@@ -31,6 +32,7 @@ export interface Ctx {
   metadata: MetadataRepo;
   health: HealthJob;
   usage: ConnectionUsageJob;
+  sites: SitesJob;
   /** Plain fetch for unauthenticated calls (run input/output links); injectable for tests */
   fetchImpl: typeof fetch;
 }
@@ -59,13 +61,15 @@ export async function buildApp(o: AppOptions): Promise<{ app: FastifyInstance; c
   const cache = new SwrCache(o.db, bus);
   const client = new PaClient(auth, o.fetchImpl);
   const sweep = new FlowSweep(bus);
+  const usage = new ConnectionUsageJob(cache, sweep, client, auth);
   const ctx: Ctx = {
     db: o.db, bus, auth, cache, client,
     fetchImpl: o.fetchImpl ?? fetch,
     tenants: new TenantRepo(o.db),
     metadata: new MetadataRepo(o.db),
     health: new HealthJob(cache, sweep, client),
-    usage: new ConnectionUsageJob(cache, sweep, client, auth),
+    usage,
+    sites: new SitesJob(cache, usage, client),
   };
 
   registerSecurity(app, { token: o.sessionToken, port: o.port, extraOrigins: o.extraOrigins });

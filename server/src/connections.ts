@@ -22,8 +22,7 @@ export class ConnectionUsageJob {
       known++;
       for (const c of d.connections) if (c.connectionName) (byConnection[c.connectionName] ??= []).push(f.id);
     }
-    const job = this.sweep.progress(this.jobKey(tenant.id, envId));
-    return { byConnection, known, flows: flows.length, pending: job?.pending ?? 0, scanTotal: job?.total ?? 0 };
+    return { byConnection, known, flows: flows.length, ...this.progress(tenant.id, envId) };
   }
 
   /** Reads the details of flows not read in the last TTL.usageRescan. Returns how many will be read. */
@@ -38,6 +37,12 @@ export class ConnectionUsageJob {
     this.sweep.start(key, cacheKey.connectionUsage(tenant.id, envId), due, (f) =>
       this.cache.refresh(flowDetailEntry(this.cache, this.client, this.auth, tenant, envId, f.id)));
     return due.length;
+  }
+
+  /** Progress of a running scan (also used for SharePoint sites, which come from the same flow details) */
+  progress(tenantId: string, envId: string) {
+    const job = this.sweep.progress(this.jobKey(tenantId, envId));
+    return { pending: job?.pending ?? 0, scanTotal: job?.total ?? 0 };
   }
 
   private jobKey(tenantId: string, envId: string) { return `usage:${tenantId}:${envId}`; }

@@ -2,7 +2,7 @@
 
 A local web app for browsing Power Automate cloud flows across tenants and environments. See [PLAN.md](PLAN.md) for the full design and [spike/FINDINGS.md](spike/FINDINGS.md) for what the Power Automate APIs actually return.
 
-**Status:** Phase 4. Tenants, sign-in, environments, the flow list (owned + shared, fuzzy search, persistent filters), local projects (naming rules with live preview, multi-select, undo, JSON backup), solution membership from Dataverse, a detail panel (connections with status, run history, action tree with inputs/outputs), a health check per flow (started by hand or for unhealthy flows only, results kept in the local cache, flows idle for 90+ days flagged), a local "deprecated" flag, and a connection browser (account, creator, status, which flows use each) with links to edit a connection in Power Apps.
+**Status:** Phase 4. Tenants, sign-in, environments, the flow list (owned + shared, fuzzy search, persistent filters), local projects (naming rules with live preview, multi-select, undo, JSON backup), solution membership from Dataverse, a detail panel (connections with status, run history, action tree with inputs/outputs), a health check per flow (started by hand or for unhealthy flows only, results kept in the local cache, flows idle for 90+ days flagged), a local "deprecated" flag, a connection browser (account, creator, status, which flows use each) with links to edit a connection in Power Apps, and flows grouped by solution or by SharePoint site (Phase 4b).
 
 ## Requirements
 
@@ -47,6 +47,21 @@ Settings (⚙) → **Add tenant**.
   - Delegated permissions on Power Automate (`https://service.flow.microsoft.com/`): `Flows.Read.All`, `Activity.Read.All` (and `Flows.Manage.All` for rename/copy/create later)
 
   Tokens are stored in the macOS Keychain / Windows DPAPI.
+
+### A second login on the same tenant
+
+Add the tenant again with the other account; it shows as its own entry (give it a name that says which user, e.g. "DKBUZA (admin)"). Each login keeps its own cache, projects and settings.
+
+az needs to tell the two accounts apart:
+
+- If the other account has its own subscription, just pick it from the az list.
+- Otherwise log it in under a separate az profile, then choose "Other tenant", enter the tenant id and fill in that `AZURE_CONFIG_DIR`:
+
+  ```bash
+  AZURE_CONFIG_DIR=~/.azure-second az login --tenant <tenant-id> --allow-no-subscriptions
+  ```
+
+  Without a separate profile, az gives both entries the same account.
 
 New tenants start **read-only**: rename, copy, create and on/off (later phases) stay disabled until you switch read-only off for that tenant.
 

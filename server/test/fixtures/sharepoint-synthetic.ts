@@ -1,6 +1,6 @@
 // Hand-written definitions covering the SharePoint cases we have no real sample for yet.
-// Replace/extend with real (anonymised) DKBUZA definitions once that tenant is reachable.
-const sp = (operationId, parameters) => ({
+// Extend with real (anonymised) definitions when there are any.
+const sp = (operationId: string, parameters: Record<string, unknown>) => ({
   type: 'OpenApiConnection',
   inputs: { host: { apiId: '/providers/Microsoft.PowerApps/apis/shared_sharepointonline', connectionName: 'shared_sharepointonline', operationId }, parameters },
 });

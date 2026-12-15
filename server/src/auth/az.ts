@@ -3,19 +3,21 @@
 // --subscription when the tenant has one configured. --tenant alone can pick the wrong account
 // (AADSTS50020) when more than one account is logged in.
 import { execFile } from 'node:child_process';
+import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import type { AzAccountOption, Tenant } from '@pab/shared';
 import { type AccessToken, type TokenProvider, AuthRequiredError, identityFromJwt } from './types.ts';
 
 const run = promisify(execFile);
 
-function azEnv(configDir?: string | null) {
-  return configDir ? { ...process.env, AZURE_CONFIG_DIR: configDir } : process.env;
+/** AZURE_CONFIG_DIR as typed in settings; a leading ~ is expanded, as the shell does for `az login` */
+export function azEnv(configDir?: string | null) {
+  return configDir ? { ...process.env, AZURE_CONFIG_DIR: configDir.replace(/^~(?=\/|$)/, homedir()) } : process.env;
 }
 
-export function azLoginCommand(t: Pick<Tenant, 'id' | 'azConfigDir'>) {
+export function azLoginCommand(t: Pick<Tenant, 'entraId' | 'azConfigDir'>) {
   const prefix = t.azConfigDir ? `AZURE_CONFIG_DIR=${t.azConfigDir} ` : '';
-  return `${prefix}az login --tenant ${t.id} --allow-no-subscriptions`;
+  return `${prefix}az login --tenant ${t.entraId} --allow-no-subscriptions`;
 }
 
 export class AzTokenProvider implements TokenProvider {
@@ -28,13 +30,13 @@ export class AzTokenProvider implements TokenProvider {
 
     const args = ['account', 'get-access-token', '--resource', resource, '-o', 'json'];
     if (tenant.azSubscriptionId) args.push('--subscription', tenant.azSubscriptionId);
-    else args.push('--tenant', tenant.id);
+    else args.push('--tenant', tenant.entraId);
 
     try {
       const { stdout } = await run('az', args, { env: azEnv(tenant.azConfigDir), timeout: 60_000 });
       const out = JSON.parse(stdout) as { accessToken: string; expires_on: number; tenant: string };
-      if (out.tenant && out.tenant !== tenant.id)
-        throw new AuthRequiredError(`az returned a token for tenant ${out.tenant}, expected ${tenant.id}. Check the subscription setting.`, 'az-login', azLoginCommand(tenant));
+      if (out.tenant && out.tenant !== tenant.entraId)
+        throw new AuthRequiredError(`az returned a token for tenant ${out.tenant}, expected ${tenant.entraId}. Check the subscription setting.`, 'az-login', azLoginCommand(tenant));
       const tok: AccessToken = { token: out.accessToken, expiresOn: out.expires_on * 1000, ...identityFromJwt(out.accessToken) };
       this.cache.set(key, tok);
       return tok;

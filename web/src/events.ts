@@ -38,6 +38,13 @@ function healthKeyOf(runsKey: string) {
   return cacheKey.health(tenantId!, envId!);
 }
 
+/** Views derived from a key on the server: a flow detail, the env vars or scan progress update an environment's sites and connection usage */
+function derivedKeysOf(key: string) {
+  const [prefix, tenantId, envId] = key.split(':');
+  if (!tenantId || !envId || !['flow', 'envvars', 'connusage'].includes(prefix!)) return [];
+  return [cacheKey.sites(tenantId, envId), cacheKey.connectionUsage(tenantId, envId)].filter((k) => k !== key);
+}
+
 export function dismissFailure(key: string) {
   failures.delete(key);
   publish();
@@ -54,8 +61,7 @@ export function useServerEvents(onFailure?: (key: string, error: string) => void
       // Background refreshes (health checks) only update their data: no spinner, no toasts
       if ('key' in e && isBackgroundKey(e.key)) {
         if (e.type === 'refresh-started') return;
-        void qc.invalidateQueries({ queryKey: ['cached', e.key] });
-        void qc.invalidateQueries({ queryKey: ['cached', healthKeyOf(e.key)] });
+        for (const k of [e.key, healthKeyOf(e.key), ...derivedKeysOf(e.key)]) void qc.invalidateQueries({ queryKey: ['cached', k] });
         if (rechecks.delete(e.key)) publish();
         return;
       }
@@ -66,13 +72,13 @@ export function useServerEvents(onFailure?: (key: string, error: string) => void
           break;
         case 'cache-updated':
           refreshing.delete(e.key);
-          void qc.invalidateQueries({ queryKey: ['cached', e.key] });
+          for (const k of [e.key, ...derivedKeysOf(e.key)]) void qc.invalidateQueries({ queryKey: ['cached', k] });
           break;
         case 'refresh-failed':
           refreshing.delete(e.key);
           failures.set(e.key, e.error);
           onFailure?.(e.key, e.error);
-          void qc.invalidateQueries({ queryKey: ['cached', e.key] });
+          for (const k of [e.key, ...derivedKeysOf(e.key)]) void qc.invalidateQueries({ queryKey: ['cached', k] });
           break;
         case 'auth-changed':
           void qc.invalidateQueries({ queryKey: ['auth', e.tenantId] });

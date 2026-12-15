@@ -4,11 +4,15 @@
 // search" fix.
 import { useCallback, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import type { FlowSite } from '@pab/shared';
 
 export type SortKey = 'name' | 'project' | 'env' | 'state' | 'health' | 'trigger' | 'solution' | 'modified' | 'owner';
 export type Owner = 'all' | 'mine' | 'shared';
 /** '' = show deprecated flows (marked), 'hide' = leave them out, 'only' = only deprecated */
 export type DeprecatedMode = '' | 'hide' | 'only';
+/** How the list is grouped: one list, a group per solution, or a group per SharePoint site */
+export type FlowView = 'all' | 'solution' | 'site';
+export const FLOW_VIEWS: FlowView[] = ['all', 'solution', 'site'];
 
 export interface FlowFilters {
   q: string;
@@ -18,6 +22,8 @@ export interface FlowFilters {
   connector: string[];
   /** Solution ids, or NO_SOLUTION */
   solution: string[];
+  /** Site keys (see siteKeys) */
+  site: string[];
   /** Row health values (see RowHealth) */
   health: string[];
   deprecated: DeprecatedMode;
@@ -28,17 +34,25 @@ export interface FlowFilters {
   modified: string;
   sort: SortKey;
   dir: 'asc' | 'desc';
+  view: FlowView;
 }
 
 export const NO_PROJECT = '_none';
 export const NO_SOLUTION = '_none';
+export const SITE_DYNAMIC = '_dynamic';
+export const SITE_NONE = '_none';
+export const SITE_UNREAD = '_unread';
+
+/** Keys a flow has for the site filter and groups: each site URL (lowercase, as SharePoint ignores case), or a special value */
+export const siteKeys = (sites: FlowSite[] | null) =>
+  sites === null ? [SITE_UNREAD] : sites.length === 0 ? [SITE_NONE] : [...new Set(sites.map((x) => x.site?.toLowerCase() ?? SITE_DYNAMIC))];
 
 export const DEFAULT_FILTERS: FlowFilters = {
-  q: '', env: [], state: [], trigger: [], connector: [], solution: [], health: [], deprecated: '', project: '', owner: 'all', modified: '',
-  sort: 'modified', dir: 'desc',
+  q: '', env: [], state: [], trigger: [], connector: [], solution: [], site: [], health: [], deprecated: '', project: '', owner: 'all', modified: '',
+  sort: 'modified', dir: 'desc', view: 'all',
 };
 
-const LIST_KEYS = ['env', 'state', 'trigger', 'connector', 'solution', 'health'] as const;
+const LIST_KEYS = ['env', 'state', 'trigger', 'connector', 'solution', 'site', 'health'] as const;
 const SORT_KEYS: SortKey[] = ['name', 'project', 'env', 'state', 'health', 'trigger', 'solution', 'modified', 'owner'];
 
 export function parseFilters(p: URLSearchParams): FlowFilters {
@@ -52,6 +66,7 @@ export function parseFilters(p: URLSearchParams): FlowFilters {
     trigger: list('trigger'),
     connector: list('connector'),
     solution: list('solution'),
+    site: list('site'),
     health: list('health'),
     deprecated: p.get('deprecated') === 'hide' || p.get('deprecated') === 'only' ? (p.get('deprecated') as DeprecatedMode) : '',
     project: p.get('project') ?? '',
@@ -59,6 +74,7 @@ export function parseFilters(p: URLSearchParams): FlowFilters {
     modified: /^\d+$/.test(p.get('modified') ?? '') ? p.get('modified')! : '',
     sort: SORT_KEYS.includes(sort) ? sort : DEFAULT_FILTERS.sort,
     dir: p.get('dir') === 'asc' ? 'asc' : p.get('dir') === 'desc' ? 'desc' : DEFAULT_FILTERS.dir,
+    view: FLOW_VIEWS.includes(p.get('view') as FlowView) ? (p.get('view') as FlowView) : 'all',
   };
 }
 
@@ -73,11 +89,12 @@ export function serializeFilters(f: FlowFilters): URLSearchParams {
   if (f.modified) p.set('modified', f.modified);
   if (f.sort !== DEFAULT_FILTERS.sort) p.set('sort', f.sort);
   if (f.dir !== DEFAULT_FILTERS.dir) p.set('dir', f.dir);
+  if (f.view !== 'all') p.set('view', f.view);
   return p;
 }
 
 export const activeFilterCount = (f: FlowFilters) =>
-  f.env.length + f.state.length + f.trigger.length + f.connector.length + f.solution.length + f.health.length +
+  f.env.length + f.state.length + f.trigger.length + f.connector.length + f.solution.length + f.site.length + f.health.length +
   (f.owner !== 'all' ? 1 : 0) + (f.modified ? 1 : 0) + (f.deprecated ? 1 : 0);
 
 const storageKey = (tenantId: string) => `pab:flowFilters:${tenantId}`;
@@ -108,9 +125,9 @@ export function useFlowFilters(tenantId: string) {
     [params, setParams, tenantId],
   );
 
-  // Keeps the search, sort and sidebar project: "Clear filters" is about the filter bar
+  // Keeps the search, sort, view and sidebar project: "Clear filters" is about the filter bar
   const clear = useCallback(
-    () => update({ ...DEFAULT_FILTERS, q: filters.q, project: filters.project, sort: filters.sort, dir: filters.dir }),
+    () => update({ ...DEFAULT_FILTERS, q: filters.q, project: filters.project, sort: filters.sort, dir: filters.dir, view: filters.view }),
     [update, filters],
   );
 

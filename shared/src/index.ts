@@ -1,9 +1,13 @@
 // Types and small helpers shared between server and web.
+import type { FlowSite } from './sharepoint.ts';
 
 export type AuthMode = 'az' | 'msal';
 
 export interface Tenant {
-  id: string; // Entra tenant id (GUID)
+  /** This app's id for one login: the Entra tenant id for the first login, a new GUID for further logins on that tenant */
+  id: string;
+  /** Entra tenant id (GUID), used to sign in */
+  entraId: string;
   label: string;
   authMode: AuthMode;
   /** az: subscription used to pick the right account (az picks accounts by subscription, not tenant). */
@@ -19,7 +23,8 @@ export interface Tenant {
   createdAt: string;
 }
 
-export type TenantInput = Omit<Tenant, 'createdAt'>;
+/** id is the Entra tenant id; the server picks the local id */
+export type TenantInput = Omit<Tenant, 'createdAt' | 'entraId'>;
 
 export interface AuthStatus {
   tenantId: string;
@@ -116,10 +121,14 @@ export const cacheKey = {
   connections: (tenantId: string, envId: string) => `connections:${tenantId}:${envId}`,
   /** Derived from cached flow details; refetched while a usage scan runs */
   connectionUsage: (tenantId: string, envId: string) => `connusage:${tenantId}:${envId}`,
+  /** Derived from cached flow details and env vars, like connectionUsage */
+  sites: (tenantId: string, envId: string) => `sites:${tenantId}:${envId}`,
+  /** Dataverse environment variables (used to resolve SharePoint sites) */
+  envVars: (tenantId: string, envId: string) => `envvars:${tenantId}:${envId}`,
 };
 
 /** Keys refreshed by background work: no toasts or header spinner for these. */
-export const isBackgroundKey = (key: string) => key.startsWith('runs:');
+export const isBackgroundKey = (key: string) => key.startsWith('runs:') || key.startsWith('envvars:');
 
 // ---- Detail, runs and health ----
 
@@ -173,6 +182,20 @@ export interface ConnectionUsage {
   /** Flows still to read in a running scan (0 when none is running) */
   pending: number;
   /** Flows in the running scan */
+  scanTotal: number;
+}
+
+/** SharePoint sites per flow in an environment, from cached flow details (same scan as ConnectionUsage) */
+export interface EnvSites {
+  /** Flow id -> sites; flows whose details weren't read yet are missing */
+  byFlow: Record<string, FlowSite[]>;
+  /** Most used SharePoint host, which displays are relative to */
+  tenantRoot: string | null;
+  /** Couldn't read the environment variables (sites set through them show as unresolved) */
+  envVarsError: string | null;
+  known: number;
+  flows: number;
+  pending: number;
   scanTotal: number;
 }
 
@@ -385,3 +408,4 @@ export function isValidPattern(pattern: string): boolean {
   try { new RegExp(pattern, 'i'); return pattern.length > 0; } catch { return false; }
 }
 export * from './actionTree.ts';
+export * from './sharepoint.ts';

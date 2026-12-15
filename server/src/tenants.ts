@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Tenant } from '@pab/shared';
 import type { DB } from './db.ts';
@@ -21,18 +22,18 @@ export const tenantInput = z
 export const tenantPatch = z.object({ ...fields, readOnly: z.boolean() }).partial();
 
 interface Row {
-  id: string; label: string; auth_mode: 'az' | 'msal'; az_subscription_id: string | null; az_config_dir: string | null;
+  id: string; entra_id: string | null; label: string; auth_mode: 'az' | 'msal'; az_subscription_id: string | null; az_config_dir: string | null;
   client_id: string | null; account_hint: string | null; read_only: number; created_at: string;
 }
 
 const toTenant = (r: Row): Tenant => ({
-  id: r.id, label: r.label, authMode: r.auth_mode, azSubscriptionId: r.az_subscription_id, azConfigDir: r.az_config_dir,
+  id: r.id, entraId: r.entra_id ?? r.id, label: r.label, authMode: r.auth_mode, azSubscriptionId: r.az_subscription_id, azConfigDir: r.az_config_dir,
   clientId: r.client_id, accountHint: r.account_hint, readOnly: !!r.read_only, createdAt: r.created_at,
 });
 
 function toParams(t: Omit<Tenant, 'createdAt'>) {
   return {
-    id: t.id, label: t.label, authMode: t.authMode, azSubscriptionId: t.azSubscriptionId ?? null,
+    id: t.id, entraId: t.entraId, label: t.label, authMode: t.authMode, azSubscriptionId: t.azSubscriptionId ?? null,
     azConfigDir: t.azConfigDir ?? null, clientId: t.clientId ?? null, accountHint: t.accountHint ?? null,
     readOnly: t.readOnly ? 1 : 0,
   };
@@ -50,12 +51,14 @@ export class TenantRepo {
     return r && toTenant(r);
   }
 
+  /** input.id is the Entra tenant id. The first login keeps it as local id; another login on the same tenant gets a new one. */
   create(input: z.infer<typeof tenantInput>): Tenant {
-    const id = input.id.toLowerCase();
+    const entraId = input.id.toLowerCase();
+    const id = this.get(entraId) ? randomUUID() : entraId;
     this.db
-      .prepare(`INSERT INTO tenants (id, label, auth_mode, az_subscription_id, az_config_dir, client_id, account_hint, read_only)
-                VALUES (@id, @label, @authMode, @azSubscriptionId, @azConfigDir, @clientId, @accountHint, @readOnly)`)
-      .run(toParams({ ...input, id }));
+      .prepare(`INSERT INTO tenants (id, entra_id, label, auth_mode, az_subscription_id, az_config_dir, client_id, account_hint, read_only)
+                VALUES (@id, @entraId, @label, @authMode, @azSubscriptionId, @azConfigDir, @clientId, @accountHint, @readOnly)`)
+      .run(toParams({ ...input, id, entraId }));
     return this.get(id)!;
   }
 

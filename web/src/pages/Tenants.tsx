@@ -4,7 +4,7 @@ import {
   DialogTitle, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, OptionGroup, Radio, RadioGroup, Spinner,
   Switch, Text, Title3, Tooltip, makeStyles, tokens,
 } from '@fluentui/react-components';
-import { AddRegular, DeleteRegular, EditRegular, LockClosedRegular, PersonRegular } from '@fluentui/react-icons';
+import { AddRegular, ArrowClockwiseRegular, DeleteRegular, EditRegular, LockClosedRegular, PersonRegular } from '@fluentui/react-icons';
 import { useNavigate } from 'react-router-dom';
 import type { AuthMode, Tenant, TenantInput } from '@pab/shared';
 import { useAuthStatus, useAzAccounts, useTenantMutations, useTenants } from '../api.ts';
@@ -15,6 +15,7 @@ const useStyles = makeStyles({
   list: { display: 'grid', gap: tokens.spacingVerticalM },
   meta: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalL, alignItems: 'center', color: tokens.colorNeutralForeground3 },
   mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
+  row: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS },
   form: { display: 'grid', gap: tokens.spacingVerticalM, minWidth: '460px' },
   actions: { display: 'flex', gap: '2px', alignItems: 'center' },
 });
@@ -65,7 +66,7 @@ function TenantCard({ tenant: t, onEdit }: { tenant: Tenant; onEdit: () => void 
         }
         description={
           <div className={s.meta}>
-            <span className={s.mono}>{t.id}</span>
+            <span className={s.mono}>{t.entraId}</span>
             <Badge appearance="outline">{t.authMode === 'az' ? 'Azure CLI' : 'App registration'}</Badge>
             {isLoading ? <Spinner size="extra-tiny" /> : status?.signedIn
               ? <Badge color="success" appearance="tint" icon={<PersonRegular />}>{status.account ?? 'Signed in'}</Badge>
@@ -127,7 +128,7 @@ function TenantDialog({ tenant, onClose }: { tenant: Tenant | null; onClose: () 
   const m = useTenantMutations();
   const { data: existing } = useTenants();
   const [f, setF] = useState<FormState>({
-    id: tenant?.id ?? '', label: tenant?.label ?? '', authMode: tenant?.authMode ?? 'az',
+    id: tenant?.entraId ?? '', label: tenant?.label ?? '', authMode: tenant?.authMode ?? 'az',
     azSubscriptionId: tenant?.azSubscriptionId ?? '', azConfigDir: tenant?.azConfigDir ?? '',
     clientId: tenant?.clientId ?? '', accountHint: tenant?.accountHint ?? '', readOnly: tenant?.readOnly ?? true,
   });
@@ -137,11 +138,12 @@ function TenantDialog({ tenant, onClose }: { tenant: Tenant | null; onClose: () 
   const [azPick, setAzPick] = useState<string>(tenant?.azSubscriptionId ?? (tenant ? MANUAL : ''));
   const az = useAzAccounts(f.authMode === 'az');
 
-  // Group az subscriptions by tenant; skip tenants already added (unless editing that one)
+  // Group az subscriptions by tenant; skip subscriptions already used by a login (unless editing that one).
+  // Another account on an added tenant can still be picked: that becomes a second login.
   const groups = useMemo(() => {
     const g = new Map<string, NonNullable<typeof az.data>>();
     for (const a of az.data ?? []) {
-      if (!tenant && existing?.some((t) => t.id === a.tenantId)) continue;
+      if (!tenant && existing?.some((t) => t.azSubscriptionId === a.subscriptionId)) continue;
       g.set(a.tenantId, [...(g.get(a.tenantId) ?? []), a]);
     }
     return [...g.entries()];
@@ -197,10 +199,12 @@ function TenantDialog({ tenant, onClose }: { tenant: Tenant | null; onClose: () 
             {f.authMode === 'az' && (
               <Field
                 label="az login account"
-                hint="az picks the account by subscription, so choose the subscription that belongs to the account you use for this tenant."
+                hint="az picks the account by subscription, so choose the subscription that belongs to the account you use for this tenant. Logged in with az just now? Reload the list."
                 validationMessage={az.error ? (az.error as Error).message : undefined}
               >
+                <div className={s.row}>
                 <Dropdown
+                  style={{ flex: 1 }}
                   placeholder={az.isLoading ? 'Loading az accounts…' : 'Choose an az account'}
                   value={pickedLabel}
                   selectedOptions={azPick ? [azPick] : []}
@@ -220,6 +224,10 @@ function TenantDialog({ tenant, onClose }: { tenant: Tenant | null; onClose: () 
                   ))}
                   <Option value={MANUAL} text="Other tenant (enter id)">Other tenant (no subscription, enter id)</Option>
                 </Dropdown>
+                <Tooltip content="Reload the az accounts" relationship="label">
+                  <Button appearance="subtle" icon={az.isFetching ? <Spinner size="tiny" /> : <ArrowClockwiseRegular />} disabled={az.isFetching} onClick={() => void az.refetch()} />
+                </Tooltip>
+                </div>
               </Field>
             )}
 
@@ -234,7 +242,10 @@ function TenantDialog({ tenant, onClose }: { tenant: Tenant | null; onClose: () 
               </Field>
             )}
             {f.authMode === 'az' && azPick === MANUAL && (
-              <Field label="AZURE_CONFIG_DIR (optional)" hint="Only for a separate az profile, e.g. ~/.azure-client">
+              <Field
+                label="AZURE_CONFIG_DIR (optional)"
+                hint="A separate az profile, e.g. ~/.azure-client. Needed for a second login on a tenant you already added without a subscription: az would otherwise use the same account for both."
+              >
                 <Input value={f.azConfigDir} onChange={(_, d) => set({ azConfigDir: d.value })} />
               </Field>
             )}

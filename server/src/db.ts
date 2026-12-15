@@ -64,6 +64,11 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (tenant_id, flow_id)
   );
   `,
+  // Several logins on one Entra tenant: tenants.id becomes this app's id per login, entra_id the tenant to sign in to
+  `
+  ALTER TABLE tenants ADD COLUMN entra_id TEXT;
+  UPDATE tenants SET entra_id = id;
+  `,
 ];
 
 export type DB = Database.Database;
